@@ -71,9 +71,10 @@ type TargetOutcome struct {
 }
 
 const (
-	StatusExecuted  = "executed"
-	StatusVerified  = "verified"
-	StatusRejected  = "rejected"
+	StatusExecuted   = "executed"
+	StatusVerified   = "verified"
+	StatusUnverified = "unverified"
+	StatusRejected   = "rejected"
 	StatusFailed    = "failed"
 	StatusCancelled = "cancelled"
 )
@@ -148,6 +149,7 @@ type Tool interface {
 type DefinitionOptions struct {
 	Grounding             bool
 	GroundingRequireQuery bool
+	VisualViaDexter       bool
 }
 
 // ToolOptionsProvider is implemented by tools whose description/schema wording

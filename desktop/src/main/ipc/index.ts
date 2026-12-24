@@ -7,10 +7,12 @@ import type { SidecarSupervisor } from '../sidecarSupervisor';
 import type { UpdaterService } from '../updater';
 import type { WindowManager } from '../windowManager';
 import { registerFilesIpc } from './files';
+import { registerLocalRuntimeIpc } from './localRuntime';
 import { registerSettingsIpc } from './settings';
 import { registerSystemIpc } from './system';
 import { registerUpdatesIpc } from './updates';
 import { registerWindowsIpc } from './windows';
+import type { LocalRuntimeManager } from '../localRuntimeManager';
 
 export interface IpcOptions {
   windows: WindowManager;
@@ -18,6 +20,7 @@ export interface IpcOptions {
   supervisor: SidecarSupervisor;
   approvals: ApprovalCoordinator;
   updater: UpdaterService;
+  localRuntime: LocalRuntimeManager;
   dataDir: string;
   logsDir: string;
   locale(): Locale;
@@ -49,4 +52,5 @@ export function registerIpc(options: IpcOptions): void {
   });
   registerSystemIpc({ status: () => options.supervisor.status(), error: options.error });
   registerUpdatesIpc({ updater: options.updater, windows: options.windows });
+  registerLocalRuntimeIpc({ localRuntime: options.localRuntime, windows: options.windows });
 }

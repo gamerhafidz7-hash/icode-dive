@@ -60,6 +60,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	clarifyModel := fs.String("clarify-model", envOrDefault("ICODE_DIVE_CLARIFY_MODEL", ""), "text model id for model-assisted clarification")
 	clarifyKeyEnv := fs.String("clarify-key-env", envOrDefault("ICODE_DIVE_CLARIFY_KEY_ENV", defaults.ClarifyAPIKeyEnv), "environment variable holding the clarification API key")
 	clarifyTimeout := fs.Duration("clarify-timeout", defaults.ClarifyTimeout, "clarification analyzer timeout")
+	localBaseURL := fs.String("local-base-url", envOrDefault("ICODE_DIVE_LOCAL_BASE_URL", defaults.LocalBaseURL), "OpenAI-compatible base URL for local/Colab planner (e.g. colab-llm router)")
+	localModel := fs.String("local-model", envOrDefault("ICODE_DIVE_LOCAL_MODEL", defaults.LocalModel), "model id for local/Colab planner")
+	localThinking := fs.Bool("local-thinking", envBool("ICODE_DIVE_LOCAL_THINKING"), "enable model thinking by default for local planner (Gemma 4)")
+	dexterWSURL := fs.String("dexter-ws-url", envOrDefault("ICODE_DIVE_DEXTER_WS_URL", defaults.DexterWSURL), "WebSocket URL for local Dexter-1 vla_protocol server")
+	dexterTimeout := fs.Duration("dexter-timeout", defaults.DexterTimeout, "default timeout per dexter_act instruction")
+	dexterMaxMicroSteps := fs.Int("dexter-max-micro-steps", defaults.DexterMaxMicroSteps, "max micro steps applied per Dexter actions response")
+	dexterMaxRounds := fs.Int("dexter-max-rounds", defaults.DexterMaxRounds, "max observation/inference rounds per dexter_act call")
+	dexterForAll := fs.Bool("dexter-for-all", envBool("ICODE_DIVE_DEXTER_FOR_ALL"), "route visual actions through dexter_act for cloud providers too (e.g. Gemini AI Studio)")
 	enableMockProvider := fs.Bool("enable-mock-provider", envBool("ICODE_DIVE_ENABLE_MOCK_PROVIDER"), "expose the offline mock realtime provider (demo/evaluation/conformance)")
 	probeDesktop := fs.Bool("probe-desktop", false, "capture the active window once, print JSON metadata, and exit")
 	if err := fs.Parse(args); err != nil {
@@ -85,8 +93,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "clarification config error: %v\n", err)
 		return 2
 	}
-	if *groundingTimeout <= 0 || *clarifyTimeout <= 0 {
+	if *groundingTimeout <= 0 || *clarifyTimeout <= 0 || *dexterTimeout <= 0 {
 		fmt.Fprintln(stderr, "model request timeouts must be positive")
+		return 2
+	}
+	if *dexterMaxMicroSteps <= 0 || *dexterMaxRounds <= 0 {
+		fmt.Fprintln(stderr, "dexter step and round limits must be positive")
 		return 2
 	}
 	if *groundingMinConfidence <= 0 || *groundingMinConfidence > 1 {
@@ -130,6 +142,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg.ClarifyModel = strings.TrimSpace(*clarifyModel)
 	cfg.ClarifyAPIKeyEnv = strings.TrimSpace(*clarifyKeyEnv)
 	cfg.ClarifyTimeout = *clarifyTimeout
+	cfg.LocalBaseURL = strings.TrimSpace(*localBaseURL)
+	cfg.LocalModel = strings.TrimSpace(*localModel)
+	cfg.LocalThinking = *localThinking
+	cfg.DexterWSURL = strings.TrimSpace(*dexterWSURL)
+	cfg.DexterTimeout = *dexterTimeout
+	cfg.DexterMaxMicroSteps = *dexterMaxMicroSteps
+	cfg.DexterMaxRounds = *dexterMaxRounds
+	cfg.DexterForAll = *dexterForAll
 	if dir := strings.TrimSpace(*dataDir); dir != "" {
 		cfg.DataDir = dir
 	}
@@ -152,6 +172,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	svc.RegisterLiveAdapter(liveproviders.NewQwenAdapter())
 	svc.RegisterLiveAdapter(liveproviders.NewGeminiAdapter())
 	svc.RegisterLiveAdapter(liveproviders.NewDoubaoAdapter())
+	svc.RegisterLiveAdapter(liveproviders.NewLocalAdapterWithOptions(liveproviders.LocalOptions{
+		DefaultBaseURL:  cfg.LocalBaseURL,
+		DefaultModel:    cfg.LocalModel,
+		EnableThinking:  cfg.LocalThinking,
+	}))
 	srv := buildServer(stdin, stdout, svc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

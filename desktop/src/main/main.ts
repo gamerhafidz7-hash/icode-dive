@@ -10,6 +10,7 @@ import { WindowManager } from './windowManager';
 import { ApprovalCoordinator } from './approvalCoordinator';
 import { LiveController } from './liveController';
 import { UpdaterService } from './updater';
+import { LocalRuntimeManager } from './localRuntimeManager';
 import { registerIpc } from './ipc';
 import { localizeSidecarMessage } from '../shared/i18n/errors';
 import type { MessageKey, MessageParams } from '../shared/i18n';
@@ -26,6 +27,7 @@ interface AppServices {
   live: LiveController;
   approvals: ApprovalCoordinator;
   updater: UpdaterService;
+  localRuntime: LocalRuntimeManager;
   overlayManager: OverlayManager;
   confirmPillManager: ConfirmPillManager;
 }
@@ -133,7 +135,10 @@ function createServices(): AppServices {
       }
       windows.handleSidecarStatus(status);
     },
-    onLiveEvent: (event: LiveEvent) => live.handleEvent(event),
+    onLiveEvent: (event: LiveEvent) => {
+      localRuntime.touchActivity();
+      live.handleEvent(event);
+    },
     onConfigChanged: () => windows.sendBarState(),
   });
 
@@ -143,6 +148,12 @@ function createServices(): AppServices {
     hidePillForRequest: (requestId) => windows.hidePillForRequest(requestId),
     prepareForApproval: () => windows.prepareForApproval(),
     error,
+  });
+
+  const localRuntime = new LocalRuntimeManager({
+    getSettings: () => settings.current(),
+    onState: (state) => windows.broadcastLocalRuntimeState(state),
+    onLog: (entry) => windows.broadcastLocalRuntimeLog(entry),
   });
 
   live = new LiveController({
@@ -163,6 +174,7 @@ function createServices(): AppServices {
     live,
     approvals,
     updater,
+    localRuntime,
     overlayManager,
     confirmPillManager,
   };
@@ -177,6 +189,7 @@ async function disposeServices(active: AppServices): Promise<void> {
   active.approvals.clear();
   active.confirmPillManager.dispose();
   active.updater.dispose();
+  await active.localRuntime.dispose();
   await active.supervisor.shutdown();
 }
 
@@ -285,6 +298,7 @@ if (!app.requestSingleInstanceLock()) {
       supervisor: active.supervisor,
       approvals: active.approvals,
       updater: active.updater,
+      localRuntime: active.localRuntime,
       dataDir: active.dataDir,
       logsDir: active.logsDir,
       locale: () => active.settings.locale(),

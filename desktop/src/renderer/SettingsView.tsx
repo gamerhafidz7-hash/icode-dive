@@ -11,6 +11,7 @@ import type { Translate } from '../shared/i18n';
 import { localizeErrorMessage } from '../shared/i18n/errors';
 import { useI18n } from './i18n/I18nProvider';
 import UpdatesCard from './UpdatesCard';
+import LocalRuntimeCard from './LocalRuntimeCard';
 import {
   computeDirtyGroups,
   SETTINGS_GROUPS,
@@ -61,6 +62,13 @@ const LIVE_SETTING_FIELDS: (keyof AppSettings)[] = [
   'liveVideoEnabled',
   'liveSpeakReplies',
   'liveFps',
+  'localBaseUrl',
+  'localModel',
+  'localVisionEnabled',
+  'localIdleShutdownMin',
+  'localShutdownOnClose',
+  'dexterEnabled',
+  'dexterWsUrl',
 ];
 
 function normalizeWorkspaceIdInput(value: string): string {
@@ -71,6 +79,8 @@ function normalizeWorkspaceIdInput(value: string): string {
 function liveProviderSummary(providerId: string, t: Translate): string {
   if (providerId === 'qwen') return t('provider.summary.qwen');
   if (providerId === 'gemini') return t('provider.summary.gemini');
+  if (providerId === 'local')
+    return 'Model lokal / Colab (OpenAI-compatible) + Dexter mouse PC. Tanpa API Key cloud.';
   if (providerId === 'mock') return t('provider.summary.mock');
   return t('provider.summary.realtimeVoiceVision');
 }
@@ -291,12 +301,14 @@ export default function SettingsView({
   );
   const liveModels = selectedLiveProvider?.models ?? [];
   const isQwenLive = currentForm.liveProvider === 'qwen';
+  const isLocalLive = currentForm.liveProvider === 'local';
   const isMockLive = currentForm.liveProvider === 'mock';
   const orderedLiveProviders = [...liveProviders].sort(
     (left, right) => Number(left.id === 'mock') - Number(right.id === 'mock'),
   );
   const liveKeyReady =
     isMockLive ||
+    isLocalLive ||
     (snapshot.liveApiKeyConfigured && !clearLiveKey) ||
     (liveKeyInput.trim() !== '' && !clearLiveKey);
   const liveWorkspaceReady = !isQwenLive || currentForm.liveWorkspaceId.trim() !== '';
@@ -313,7 +325,7 @@ export default function SettingsView({
         : 'ready';
   const liveStatusText = !currentForm.liveProvider
     ? t('settings.readiness.chooseProvider')
-    : isMockLive
+    : isMockLive || isLocalLive
       ? liveFormDirty
         ? t('settings.readiness.almostDone')
         : t('settings.readiness.ready')
@@ -575,6 +587,11 @@ export default function SettingsView({
                         <li>{t('settings.model.stepMock1')}</li>
                         <li>{t('settings.model.stepMock2')}</li>
                       </ol>
+                    ) : isLocalLive ? (
+                      <ol className="live-setup-steps">
+                        <li>Gunakan panel <strong>Runtime Lokal / Colab & Dexter</strong> di bawah untuk menyalakan model &amp; Dexter dengan satu klik.</li>
+                        <li>Tidak perlu API Key cloud. Nama model &amp; alamat server bisa diganti kapan saja.</li>
+                      </ol>
                     ) : isQwenLive ? (
                       <ol className="live-setup-steps">
                         <li>
@@ -607,7 +624,12 @@ export default function SettingsView({
                     {isMockLive && (
                       <div className="settings-field-hint">{t('settings.mockNoCreds')}</div>
                     )}
-                    {!isMockLive && (
+                    {isLocalLive && (
+                      <div className="settings-field-hint">
+                        Mode lokal tidak memerlukan API Key cloud. Atur server, model, auto-mati, dan Dexter di panel bawah.
+                      </div>
+                    )}
+                    {!isMockLive && !isLocalLive && (
                       <SettingsField
                         label={t('settings.field.apiKey')}
                         hint={t('settings.field.apiKeyHint')}
@@ -809,6 +831,7 @@ export default function SettingsView({
                 </>
               )}
             </section>
+            <LocalRuntimeCard form={currentForm} onChange={update} />
           </div>
         )}
 

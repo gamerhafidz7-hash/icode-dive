@@ -171,7 +171,23 @@ func (b *Bridge) activeWindow(ctx context.Context) (uintptr, desktop.WindowInfo,
 	if foreground == 0 {
 		return 0, desktop.WindowInfo{}, errors.New("desktop: no active window")
 	}
-	if isShellWindowClass(windowClassName(foreground)) {
+	className := windowClassName(foreground)
+	if isDesktopWindowClass(className) {
+		info, err := windowInfoFromHandle(foreground)
+		if err == nil {
+			if strings.TrimSpace(info.Title) == "" {
+				lowerClass := strings.ToLower(strings.TrimSpace(className))
+				if lowerClass == "shell_traywnd" || lowerClass == "shell_secondarytraywnd" {
+					info.Title = "Taskbar"
+				} else {
+					info.Title = "Desktop"
+				}
+			}
+			return foreground, info, nil
+		}
+		return 0, desktop.WindowInfo{}, err
+	}
+	if isShellWindowClass(className) {
 		return 0, desktop.WindowInfo{}, errors.New("desktop: foreground window is a shell window")
 	}
 	info, err := windowInfoFromHandle(foreground)
@@ -194,6 +210,15 @@ func (b *Bridge) activeWindow(ctx context.Context) (uintptr, desktop.WindowInfo,
 		return fallback, fallbackInfo, nil
 	}
 	return 0, desktop.WindowInfo{}, foregroundErr
+}
+
+func isDesktopWindowClass(className string) bool {
+	switch strings.ToLower(strings.TrimSpace(className)) {
+	case "progman", "workerw", "shell_traywnd", "shell_secondarytraywnd":
+		return true
+	default:
+		return false
+	}
 }
 
 func isShellWindowClass(className string) bool {
@@ -557,19 +582,32 @@ func processName(pid uint32) string {
 // BitBlt of the screen rectangle is kept as a fallback for windows that do not
 // implement PrintWindow rendering.
 func captureWindow(hwnd uintptr, rect desktop.Rect) (image.Image, error) {
-	pixels, width, height, printErr := captureWindowPixels(hwnd, rect, true)
-	if printErr == nil && hasCaptureContent(pixels) {
+	if !isDesktopWindowClass(windowClassName(hwnd)) {
+		pixels, width, height, printErr := captureWindowPixels(hwnd, rect, true)
+		if printErr == nil && hasCaptureContent(pixels) {
+			img, err := bgraToRGBA(pixels, width, height)
+			if err == nil {
+				return img, nil
+			}
+		}
+		pixels, width, height, fallbackErr := captureWindowPixels(hwnd, rect, false)
+		if fallbackErr != nil {
+			if printErr != nil {
+				return nil, fmt.Errorf("desktop: PrintWindow: %v; BitBlt fallback: %w", printErr, fallbackErr)
+			}
+			return nil, fmt.Errorf("desktop: capture window: %w", fallbackErr)
+		}
 		img, err := bgraToRGBA(pixels, width, height)
-		if err == nil {
-			return img, nil
+		if err != nil {
+			return nil, fmt.Errorf("desktop: convert pixels: %w", err)
 		}
+		return img, nil
 	}
-	pixels, width, height, fallbackErr := captureWindowPixels(hwnd, rect, false)
-	if fallbackErr != nil {
-		if printErr != nil {
-			return nil, fmt.Errorf("desktop: PrintWindow: %v; BitBlt fallback: %w", printErr, fallbackErr)
-		}
-		return nil, fmt.Errorf("desktop: capture window: %w", fallbackErr)
+	// Desktop surfaces (Progman/WorkerW) don't render icons reliably via PrintWindow;
+	// capture directly from the screen DC via BitBlt.
+	pixels, width, height, err := captureWindowPixels(hwnd, rect, false)
+	if err != nil {
+		return nil, fmt.Errorf("desktop: capture desktop: %w", err)
 	}
 	img, err := bgraToRGBA(pixels, width, height)
 	if err != nil {

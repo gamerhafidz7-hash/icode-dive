@@ -50,4 +50,12 @@ export const IPC = {
   UPDATES_INSTALL: 'dive:updates-install',
   UPDATES_SET_AUTO_CHECK: 'dive:updates-set-auto-check',
   UPDATES_STATE_CHANGED: 'dive:updates-state-changed',
+  LOCAL_RUNTIME_STATE: 'dive:local-runtime-state',
+  LOCAL_RUNTIME_START: 'dive:local-runtime-start',
+  LOCAL_RUNTIME_STOP: 'dive:local-runtime-stop',
+  LOCAL_RUNTIME_START_DEXTER: 'dive:local-runtime-start-dexter',
+  LOCAL_RUNTIME_STOP_DEXTER: 'dive:local-runtime-stop-dexter',
+  LOCAL_RUNTIME_CLEAR_LOGS: 'dive:local-runtime-clear-logs',
+  LOCAL_RUNTIME_STATE_CHANGED: 'dive:local-runtime-state-changed',
+  LOCAL_RUNTIME_LOG: 'dive:local-runtime-log',
 } as const;

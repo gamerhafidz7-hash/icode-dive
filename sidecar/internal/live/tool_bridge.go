@@ -40,14 +40,16 @@ var screenDependentTools = map[string]bool{
 	"click":           true,
 	"scroll":          true,
 	"drag":            true,
+	"dexter_act":      true,
 	"focus_window":    true,
 	"act":             true,
 }
 
 type queuedToolCall struct {
-	event      Event
-	scene      *desktop.ObservationSnapshot
-	generation uint64
+	event            Event
+	scene            *desktop.ObservationSnapshot
+	generation       uint64
+	parallelRejected bool
 }
 
 // ToolBridge executes provider-neutral tool calls with the same policy,
@@ -74,8 +76,9 @@ type ToolBridge struct {
 	clarifyMode     clarification.Mode
 	clarifyAnalyzer clarification.Analyzer
 
-	callIDsMu sync.Mutex
-	callIDs   map[string]bool
+	callIDsMu     sync.Mutex
+	callIDs       map[string]bool
+	pendingDexter int
 
 	activeMu     sync.Mutex
 	activeCallID string
@@ -89,11 +92,16 @@ type ToolBridge struct {
 
 	// Loop guard/malformed state is only accessed by the single run goroutine.
 	// userTurns is atomic because user transcripts arrive on the session reader.
-	loopTurn       uint64
-	noChangeBySig  map[string]int
-	noChangeOrder  []string
-	malformedCalls int
-	userTurns      atomic.Uint64
+	loopTurn          uint64
+	noChangeBySig     map[string]int
+	noChangeOrder     []string
+	malformedCalls    int
+	dexterLastValid   bool
+	dexterLastX       int
+	dexterLastY       int
+	dexterRepeatCount int
+	dexterFallbackOK  bool
+	userTurns         atomic.Uint64
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -166,18 +174,35 @@ func (b *ToolBridge) Enqueue(ev Event) error {
 	if err := b.reserveCallID(ev.CallID); err != nil {
 		return err
 	}
+	parallelRejected := false
+	if ev.Name == "dexter_act" {
+		b.callIDsMu.Lock()
+		if b.pendingDexter > 0 {
+			parallelRejected = true
+		} else {
+			b.pendingDexter++
+		}
+		b.callIDsMu.Unlock()
+	}
 	item := queuedToolCall{
-		event:      ev,
-		scene:      b.sceneSnapshot(),
-		generation: b.generation.Load(),
+		event:            ev,
+		scene:            b.sceneSnapshot(),
+		generation:       b.generation.Load(),
+		parallelRejected: parallelRejected,
 	}
 	select {
 	case <-b.ctx.Done():
+		if ev.Name == "dexter_act" && !parallelRejected {
+			b.releasePendingDexter()
+		}
 		b.releaseCallID(ev.CallID)
 		return b.ctx.Err()
 	case b.queue <- item:
 		return nil
 	default:
+		if ev.Name == "dexter_act" && !parallelRejected {
+			b.releasePendingDexter()
+		}
 		b.releaseCallID(ev.CallID)
 		return errors.New("live: tool queue is full")
 	}
@@ -220,20 +245,39 @@ func (b *ToolBridge) EnqueueBatch(events []Event) error {
 	b.callIDsMu.Unlock()
 	scene := b.sceneSnapshot()
 	generation := b.generation.Load()
+	items := make([]queuedToolCall, len(events))
+	b.callIDsMu.Lock()
+	for i, ev := range events {
+		parallelRejected := false
+		if ev.Name == "dexter_act" {
+			if b.pendingDexter > 0 {
+				parallelRejected = true
+			} else {
+				b.pendingDexter++
+			}
+		}
+		items[i] = queuedToolCall{event: ev, scene: scene, generation: generation, parallelRejected: parallelRejected}
+	}
+	b.callIDsMu.Unlock()
 	queued := 0
-	for _, ev := range events {
-		item := queuedToolCall{event: ev, scene: scene, generation: generation}
+	for _, item := range items {
 		select {
 		case <-b.ctx.Done():
-			for _, e := range events[queued:] {
-				b.releaseCallID(e.CallID)
+			for _, rem := range items[queued:] {
+				if rem.event.Name == "dexter_act" && !rem.parallelRejected {
+					b.releasePendingDexter()
+				}
+				b.releaseCallID(rem.event.CallID)
 			}
 			return b.ctx.Err()
 		case b.queue <- item:
 			queued++
 		default:
-			for _, e := range events[queued:] {
-				b.releaseCallID(e.CallID)
+			for _, rem := range items[queued:] {
+				if rem.event.Name == "dexter_act" && !rem.parallelRejected {
+					b.releasePendingDexter()
+				}
+				b.releaseCallID(rem.event.CallID)
 			}
 			return errors.New("live: tool queue is full")
 		}
@@ -410,6 +454,14 @@ func (b *ToolBridge) releaseCallID(id string) {
 	b.callIDsMu.Unlock()
 }
 
+func (b *ToolBridge) releasePendingDexter() {
+	b.callIDsMu.Lock()
+	if b.pendingDexter > 0 {
+		b.pendingDexter--
+	}
+	b.callIDsMu.Unlock()
+}
+
 func (b *ToolBridge) Close() {
 	if b == nil {
 		return
@@ -438,7 +490,12 @@ func (b *ToolBridge) handle(ctx context.Context, item queuedToolCall) {
 		Name:  ev.Name,
 		Input: normalizeToolInput(ev.Arguments),
 	}
-	defer b.releaseCallID(call.ID)
+	defer func() {
+		if call.Name == "dexter_act" && !item.parallelRejected {
+			b.releasePendingDexter()
+		}
+		b.releaseCallID(call.ID)
+	}()
 	b.syncLoopGuardTurn()
 
 	if !b.disableFencing && item.generation != b.generation.Load() {
@@ -454,7 +511,9 @@ func (b *ToolBridge) handle(ctx context.Context, item queuedToolCall) {
 	}()
 
 	var result tools.ToolResult
-	if err := b.validateCall(call); err != nil {
+	if item.parallelRejected {
+		result = rejectedResult("parallel dexter_act rejected: execute only ONE dexter_act at a time and wait for the updated frame before planning the next action")
+	} else if err := b.validateCall(call); err != nil {
 		b.malformedCalls++
 		reason := "invalid tool call: " + err.Error()
 		if hint := malformedToolInputHint(call.Input); hint != "" {
@@ -476,6 +535,7 @@ func (b *ToolBridge) handle(ctx context.Context, item queuedToolCall) {
 		if (!b.disableFencing && item.generation != b.generation.Load()) || callCtx.Err() != nil {
 			result = cancelledResult("interrupted")
 		} else {
+			b.recordDexterOutcome(call, &result)
 			b.recordActionResult(call, result)
 		}
 	}
@@ -601,6 +661,15 @@ func (b *ToolBridge) runCall(ctx context.Context, call model.ToolCall, scene *de
 	}
 	if call.Name == "act" {
 		return b.runAct(ctx, call, scene, generation)
+	}
+	if b.env.DefinitionOptions.VisualViaDexter && (call.Name == "click" || call.Name == "scroll" || call.Name == "drag") {
+		if usesRawVisualTarget(call.Input) {
+			if call.Name == "click" && b.dexterFallbackOK {
+				b.dexterFallbackOK = false
+			} else {
+				return rejectedResult("use dexter_act for visual actions (click/scroll/drag only accept target.element_id when Dexter visual mode is active; direct click fallback unlocks automatically after dexter_act fails or repeats the same coordinates)")
+			}
+		}
 	}
 	sideEffect := policy.IsSideEffect(call.Name)
 
@@ -751,7 +820,14 @@ func (b *ToolBridge) runCall(ctx context.Context, call model.ToolCall, scene *de
 		})
 		result.Verdict = &verdict
 		result.ExpectedEffect = effect
-		result.Status = tools.StatusVerified
+		switch verdict.Kind {
+		case verify.VerdictConfirmed:
+			result.Status = tools.StatusVerified
+		case verify.VerdictContradicted:
+			result.Status = tools.StatusUnverified
+		default:
+			result.Status = tools.StatusExecuted
+		}
 		applyVerdictToResult(&result, verdict)
 		if result.ObservationID == "" && after.Frame.ID != "" {
 			result.ObservationID = after.Frame.ID
@@ -1166,6 +1242,59 @@ func (b *ToolBridge) touchNoChangeSignature(signature string) {
 	}
 }
 
+func (b *ToolBridge) recordDexterOutcome(call model.ToolCall, result *tools.ToolResult) {
+	if call.Name != "dexter_act" || result == nil {
+		return
+	}
+	if !result.OK {
+		b.dexterFallbackOK = true
+		return
+	}
+	if result.Verdict != nil && result.Verdict.Kind == verify.VerdictContradicted {
+		b.dexterFallbackOK = true
+	}
+	clicked, _ := result.Data["clicked"].(bool)
+	if !clicked {
+		return
+	}
+	cx, okX := dataInt(result.Data["click_norm_x"])
+	cy, okY := dataInt(result.Data["click_norm_y"])
+	if !okX || !okY {
+		return
+	}
+	if b.dexterLastValid && absInt(cx-b.dexterLastX) <= 15 && absInt(cy-b.dexterLastY) <= 15 {
+		b.dexterRepeatCount++
+		b.dexterFallbackOK = true
+		note := fmt.Sprintf(" [REPEAT_COORDS: Dexter clicked almost the same point (%d, %d) again; describe unique visual traits or use direct click(target.point) fallback.]", cx, cy)
+		result.Text = strings.TrimSpace(result.Text) + note
+		return
+	}
+	b.dexterLastValid = true
+	b.dexterLastX = cx
+	b.dexterLastY = cy
+	b.dexterRepeatCount = 0
+}
+
+func dataInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(math.Round(n)), true
+	default:
+		return 0, false
+	}
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 func actionHadNoVisibleChange(result tools.ToolResult) bool {
 	if !result.OK {
 		return false
@@ -1258,6 +1387,28 @@ func malformedToolInputHint(input json.RawMessage) string {
 		return "arguments were not a complete JSON object (truncated or malformed); retry the tool call with complete JSON arguments"
 	}
 	return ""
+}
+
+func usesRawVisualTarget(input json.RawMessage) bool {
+	if len(input) == 0 {
+		return false
+	}
+	var payload struct {
+		Target struct {
+			ElementID string          `json:"element_id"`
+			Point     json.RawMessage `json:"point"`
+			Bounds    json.RawMessage `json:"bounds"`
+		} `json:"target"`
+	}
+	if err := json.Unmarshal(input, &payload); err != nil {
+		return false
+	}
+	if strings.TrimSpace(payload.Target.ElementID) != "" {
+		return false
+	}
+	point := strings.TrimSpace(string(payload.Target.Point))
+	bounds := strings.TrimSpace(string(payload.Target.Bounds))
+	return (point != "" && point != "null") || (bounds != "" && bounds != "null")
 }
 
 func toolInputPreview(input json.RawMessage) string {

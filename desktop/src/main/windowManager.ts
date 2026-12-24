@@ -510,6 +510,22 @@ export class WindowManager {
     }
   }
 
+  broadcastLocalRuntimeState(state: unknown): void {
+    for (const window of [this.mainWindow, this.barWindow, this.onboardingWindow]) {
+      if (window && !window.isDestroyed()) {
+        window.webContents.send(IPC.LOCAL_RUNTIME_STATE_CHANGED, state);
+      }
+    }
+  }
+
+  broadcastLocalRuntimeLog(entry: unknown): void {
+    for (const window of [this.mainWindow, this.barWindow, this.onboardingWindow]) {
+      if (window && !window.isDestroyed()) {
+        window.webContents.send(IPC.LOCAL_RUNTIME_LOG, entry);
+      }
+    }
+  }
+
   hideBarWindow(): void {
     this.barTooltip.hide();
     if (this.barWindow && !this.barWindow.isDestroyed() && this.barWindow.isVisible()) {

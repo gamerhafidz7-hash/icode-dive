@@ -123,3 +123,48 @@ export function createUpdatesApi(): UpdatesApi {
     },
   };
 }
+
+export function createLocalRuntimeApi(): import('../shared/localRuntime').LocalRuntimeApi {
+  return {
+    state: () =>
+      ipcRenderer.invoke(IPC.LOCAL_RUNTIME_STATE) as Promise<
+        import('../shared/localRuntime').LocalRuntimeState | null
+      >,
+    start: (options) =>
+      ipcRenderer.invoke(IPC.LOCAL_RUNTIME_START, options) as Promise<
+        import('../shared/localRuntime').LocalRuntimeState | null
+      >,
+    stop: (options) =>
+      ipcRenderer.invoke(IPC.LOCAL_RUNTIME_STOP, options) as Promise<
+        import('../shared/localRuntime').LocalRuntimeState | null
+      >,
+    startDexter: () =>
+      ipcRenderer.invoke(IPC.LOCAL_RUNTIME_START_DEXTER) as Promise<
+        import('../shared/localRuntime').LocalRuntimeState | null
+      >,
+    stopDexter: () =>
+      ipcRenderer.invoke(IPC.LOCAL_RUNTIME_STOP_DEXTER) as Promise<
+        import('../shared/localRuntime').LocalRuntimeState | null
+      >,
+    clearLogs: () =>
+      ipcRenderer.invoke(IPC.LOCAL_RUNTIME_CLEAR_LOGS) as Promise<
+        import('../shared/localRuntime').LocalRuntimeState | null
+      >,
+    onState: (listener) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        state: import('../shared/localRuntime').LocalRuntimeState,
+      ) => listener(state);
+      ipcRenderer.on(IPC.LOCAL_RUNTIME_STATE_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC.LOCAL_RUNTIME_STATE_CHANGED, handler);
+    },
+    onLog: (listener) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        entry: import('../shared/localRuntime').LocalRuntimeLogEntry,
+      ) => listener(entry);
+      ipcRenderer.on(IPC.LOCAL_RUNTIME_LOG, handler);
+      return () => ipcRenderer.removeListener(IPC.LOCAL_RUNTIME_LOG, handler);
+    },
+  };
+}

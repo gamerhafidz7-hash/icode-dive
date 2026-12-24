@@ -15,6 +15,5 @@ const outputPath = path.join(binDir, outputName);
 const result = spawnSync('go', ['build', '-o', outputPath, './cmd/sidecar'], {
   cwd: sidecarDir,
   stdio: 'inherit',
-  shell: process.platform === 'win32',
 });
 process.exit(result.status ?? 1);

@@ -121,6 +121,45 @@ func executeAction(ctx context.Context, action desktop.Action) (desktop.ActionRe
 			return desktop.ActionResult{}, err
 		}
 		return desktop.ActionResult{OK: true, Message: "application opened"}, nil
+	case "move":
+		x, y, err := windowScreenPoint(hwnd, action.NormX, action.NormY)
+		if err != nil {
+			return desktop.ActionResult{}, err
+		}
+		if err := (windowsPointerDriver{}).MoveTo(x, y); err != nil {
+			return desktop.ActionResult{}, err
+		}
+		return desktop.ActionResult{OK: true, Message: "pointer moved"}, nil
+	case "mouse_down":
+		btn := strings.ToLower(strings.TrimSpace(action.Button))
+		if btn == "" {
+			btn = "left"
+		}
+		x, y, err := windowScreenPoint(hwnd, action.NormX, action.NormY)
+		if err != nil {
+			return desktop.ActionResult{}, err
+		}
+		driver := windowsPointerDriver{}
+		if err := driver.MoveTo(x, y); err != nil {
+			return desktop.ActionResult{}, err
+		}
+		if err := driver.ButtonDown(btn, x, y); err != nil {
+			return desktop.ActionResult{}, err
+		}
+		return desktop.ActionResult{OK: true, Message: "mouse button pressed"}, nil
+	case "mouse_up":
+		btn := strings.ToLower(strings.TrimSpace(action.Button))
+		if btn == "" {
+			btn = "left"
+		}
+		x, y, err := windowScreenPoint(hwnd, action.NormX, action.NormY)
+		if err != nil {
+			return desktop.ActionResult{}, err
+		}
+		if err := (windowsPointerDriver{}).ButtonUp(btn, x, y); err != nil {
+			return desktop.ActionResult{}, err
+		}
+		return desktop.ActionResult{OK: true, Message: "mouse button released"}, nil
 	default:
 		return desktop.ActionResult{}, fmt.Errorf("desktop: unsupported action type %q", action.Type)
 	}

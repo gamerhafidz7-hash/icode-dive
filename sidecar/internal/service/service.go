@@ -66,6 +66,12 @@ func New(cfg config.Config, bridge desktop.Bridge) *Service {
 		tools.PressTool{},
 		tools.ScrollTool{},
 		tools.DragTool{},
+		tools.DexterActTool{
+			WSURL:         cfg.DexterWSURL,
+			Timeout:       cfg.DexterTimeout,
+			MaxMicroSteps: cfg.DexterMaxMicroSteps,
+			MaxRounds:     cfg.DexterMaxRounds,
+		},
 		tools.ObserveRegionTool{},
 		tools.OpenURLTool{},
 		tools.OpenAppTool{},
@@ -157,6 +163,9 @@ func New(cfg config.Config, bridge desktop.Bridge) *Service {
 // workspace and API key automatically use the compatible vision endpoint so
 // grounding is available without extra configuration.
 func (s *Service) groundingForSession(cfg live.Config) (grounding.Grounder, tools.DefinitionOptions) {
+	if strings.EqualFold(strings.TrimSpace(cfg.Provider), "local") || s.cfg.DexterForAll {
+		return nil, tools.DefinitionOptions{VisualViaDexter: true}
+	}
 	mode := strings.ToLower(strings.TrimSpace(s.cfg.GroundingMode))
 	if mode == "" {
 		mode = config.GroundingPrefer

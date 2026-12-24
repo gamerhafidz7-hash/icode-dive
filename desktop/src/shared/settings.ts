@@ -26,6 +26,13 @@ export interface AppSettings {
   actionFeedback: ActionFeedbackMode;
   onboardingComplete: boolean;
   language: LanguageSetting;
+  localBaseUrl: string;
+  localModel: string;
+  localVisionEnabled: boolean;
+  localIdleShutdownMin: number;
+  localShutdownOnClose: boolean;
+  dexterEnabled: boolean;
+  dexterWsUrl: string;
 }
 
 export type SettingsSaveStage = 'saving' | 'restarting' | 'ready' | 'error';
@@ -57,10 +64,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   liveSpeakReplies: true,
   liveFps: 1,
   policy: 'review',
-  contentProtection: true,
+  contentProtection: false,
   actionFeedback: 'auto',
   onboardingComplete: false,
   language: 'system',
+  localBaseUrl: 'http://127.0.0.1:11435/v1',
+  localModel: 'gemma-4-12b-it',
+  localVisionEnabled: true,
+  localIdleShutdownMin: 20,
+  localShutdownOnClose: true,
+  dexterEnabled: true,
+  dexterWsUrl: 'ws://127.0.0.1:8765/ws',
 };
 
 const POLICY_MODES = new Set<PolicyMode>(['dry-run', 'review', 'auto']);
@@ -139,6 +153,25 @@ export function normalizeSettings(raw: unknown): AppSettings {
     actionFeedback: normalizeActionFeedback(input.actionFeedback, DEFAULT_SETTINGS.actionFeedback),
     onboardingComplete: asBoolean(input.onboardingComplete, DEFAULT_SETTINGS.onboardingComplete),
     language,
+    localBaseUrl:
+      asString(input.localBaseUrl, DEFAULT_SETTINGS.localBaseUrl).trim() ||
+      DEFAULT_SETTINGS.localBaseUrl,
+    localModel:
+      asString(input.localModel, DEFAULT_SETTINGS.localModel).trim() ||
+      DEFAULT_SETTINGS.localModel,
+    localVisionEnabled: asBoolean(input.localVisionEnabled, DEFAULT_SETTINGS.localVisionEnabled),
+    localIdleShutdownMin:
+      typeof input.localIdleShutdownMin === 'number' && Number.isFinite(input.localIdleShutdownMin)
+        ? Math.max(0, Math.min(240, Math.trunc(input.localIdleShutdownMin)))
+        : DEFAULT_SETTINGS.localIdleShutdownMin,
+    localShutdownOnClose: asBoolean(
+      input.localShutdownOnClose,
+      DEFAULT_SETTINGS.localShutdownOnClose,
+    ),
+    dexterEnabled: asBoolean(input.dexterEnabled, DEFAULT_SETTINGS.dexterEnabled),
+    dexterWsUrl:
+      asString(input.dexterWsUrl, DEFAULT_SETTINGS.dexterWsUrl).trim() ||
+      DEFAULT_SETTINGS.dexterWsUrl,
   };
 }
 

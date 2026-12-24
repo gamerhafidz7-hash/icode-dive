@@ -54,7 +54,7 @@ export function buildSidecarArgs(options: {
   env: NodeJS.ProcessEnv;
   dataDir: string;
 }): string[] {
-  return [
+  const args = [
     '--policy',
     options.settings.policy,
     '--data-dir',
@@ -62,5 +62,17 @@ export function buildSidecarArgs(options: {
     '--bridge',
     options.env.ICODE_DIVE_BRIDGE || 'auto',
     '--enable-mock-provider',
+    '--local-base-url',
+    options.settings.localBaseUrl || 'http://127.0.0.1:11435/v1',
+    '--local-model',
+    options.settings.localModel || 'gemma-4-12b-it',
+    '--dexter-ws-url',
+    options.settings.dexterWsUrl || 'ws://127.0.0.1:8765/ws',
+    '--dexter-timeout',
+    options.env.ICODE_DIVE_DEXTER_TIMEOUT || '20s',
   ];
+  if (options.settings.dexterEnabled) {
+    args.push('--dexter-for-all');
+  }
+  return args;
 }

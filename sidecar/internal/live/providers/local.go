@@ -1,0 +1,767 @@
+package providers
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/icodehq/icode-dive/sidecar/internal/live"
+	"github.com/icodehq/icode-dive/sidecar/internal/model"
+)
+
+const (
+	localDefaultBaseURL     = "http://127.0.0.1:11435/v1"
+	localDefaultModel       = "gemma-4-12b-it"
+	localInputAudioRate     = 16000
+	localMaxAudioSeconds    = 30
+	localMaxAudioBytes      = localInputAudioRate * 2 * localMaxAudioSeconds // PCM16 mono 16 kHz * 30s
+	localMaxHistoryMessages = 24
+	localMaxHistoryImages   = 1
+	localDefaultHTTPTimeout = 180 * time.Second
+
+	// Lightweight energy-based VAD defaults for PCM16 mono 16 kHz audio.
+	localDefaultVADThreshold = 0.015
+	localDefaultVADSilenceMs = 650
+	localDefaultVADMinMs     = 200
+)
+
+// LocalOptions configures defaults for LocalAdapter.
+type LocalOptions struct {
+	DefaultBaseURL string
+	DefaultModel   string
+	EnableThinking bool
+	HTTPClient     *http.Client
+	VADThreshold   float64
+	VADSilence     time.Duration
+	VADMinSpeech   time.Duration
+}
+
+// LocalAdapter implements live.Adapter for an OpenAI-compatible local or
+// Colab-routed multimodal endpoint (e.g., gemma-4-12B-it via llama-server or
+// colab-llm's local_router.py at http://127.0.0.1:11435/v1).
+type LocalAdapter struct {
+	opts LocalOptions
+}
+
+func NewLocalAdapter() *LocalAdapter {
+	return NewLocalAdapterWithOptions(LocalOptions{})
+}
+
+func NewLocalAdapterWithOptions(opts LocalOptions) *LocalAdapter {
+	if strings.TrimSpace(opts.DefaultBaseURL) == "" {
+		opts.DefaultBaseURL = localDefaultBaseURL
+	}
+	if strings.TrimSpace(opts.DefaultModel) == "" {
+		opts.DefaultModel = localDefaultModel
+	}
+	if opts.VADThreshold <= 0 {
+		opts.VADThreshold = localDefaultVADThreshold
+	}
+	if opts.VADSilence <= 0 {
+		opts.VADSilence = localDefaultVADSilenceMs * time.Millisecond
+	}
+	if opts.VADMinSpeech <= 0 {
+		opts.VADMinSpeech = localDefaultVADMinMs * time.Millisecond
+	}
+	return &LocalAdapter{opts: opts}
+}
+
+func (a *LocalAdapter) Info() live.ProviderInfo {
+	modelID := strings.TrimSpace(a.opts.DefaultModel)
+	if modelID == "" {
+		modelID = localDefaultModel
+	}
+	return live.ProviderInfo{
+		ID:     "local",
+		Name:   "Local / Colab (OpenAI-compatible)",
+		Region: "local",
+		Models: []live.ModelInfo{
+			{ID: modelID, Label: fmt.Sprintf("%s (Local/Colab)", modelID), Default: true},
+		},
+		Capabilities: live.Capabilities{
+			Transports:    []string{"http"},
+			AudioInRates:  []int{localInputAudioRate},
+			AudioOut:      false,
+			VideoMode:     live.VideoModeFrames,
+			MaxFPS:        1,
+			MaxImages:     localMaxHistoryImages,
+			ToolCalling:   true,
+			ParallelTools: true,
+			VADModes:      []string{"local"},
+			KeepAlive:     "none",
+		},
+	}
+}
+
+func (a *LocalAdapter) Open(ctx context.Context, cfg live.Config, sink live.Sink) (live.Session, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sink == nil {
+		return nil, fmt.Errorf("%w: sink is required", live.ErrInvalid)
+	}
+	baseURL := strings.TrimSpace(cfg.BaseURL)
+	if baseURL == "" {
+		baseURL = strings.TrimSpace(a.opts.DefaultBaseURL)
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	if !strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://") {
+		return nil, fmt.Errorf("%w: invalid local baseURL %q", live.ErrInvalid, baseURL)
+	}
+
+	modelID := strings.TrimSpace(cfg.Model)
+	if modelID == "" {
+		modelID = strings.TrimSpace(a.opts.DefaultModel)
+	}
+
+	client := a.opts.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: localDefaultHTTPTimeout}
+	}
+
+	sessCtx, cancel := context.WithCancel(ctx)
+	s := &localSession{
+		cfg:            cfg,
+		baseURL:        baseURL,
+		modelID:        modelID,
+		enableThinking: a.opts.EnableThinking,
+		client:         client,
+		sink:           sink,
+		ctx:            sessCtx,
+		cancel:         cancel,
+		tools:          toOpenAITools(cfg.Tools),
+		vadThreshold:   a.opts.VADThreshold,
+		vadSilence:     a.opts.VADSilence,
+		vadMinSpeech:   a.opts.VADMinSpeech,
+	}
+	if strings.TrimSpace(cfg.Instructions) != "" {
+		s.history = append(s.history, localMessage{
+			Role:    "system",
+			Content: cfg.Instructions,
+		})
+	}
+	return s, nil
+}
+
+type localSession struct {
+	cfg            live.Config
+	baseURL        string
+	modelID        string
+	enableThinking bool
+	client         *http.Client
+	sink           live.Sink
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	closed atomic.Bool
+
+	mu              sync.Mutex
+	history         []localMessage
+	tools           []openAITool
+	latestFrame     []byte
+	latestFrameTime int64
+	approvalPending bool
+	deferredTurns   []deferredTurn
+	generation      uint64
+	activeCancel    context.CancelFunc
+
+	// Local audio buffer & energy VAD state.
+	vadThreshold   float64
+	vadSilence     time.Duration
+	vadMinSpeech   time.Duration
+	audioMu        sync.Mutex
+	audioBuf       []byte
+	inSpeech       bool
+	speechDuration time.Duration
+	lastVoiceAt    time.Time
+}
+
+type deferredTurn struct {
+	text  string
+	audio []byte
+}
+
+type localMessage struct {
+	Role       string           `json:"role"`
+	Content    any              `json:"content,omitempty"`
+	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string           `json:"tool_call_id,omitempty"`
+	Name       string           `json:"name,omitempty"`
+}
+
+type openAITool struct {
+	Type     string            `json:"type"`
+	Function openAIToolFuncDef `json:"function"`
+}
+
+type openAIToolFuncDef struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
+}
+
+type openAIToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type localChatRequest struct {
+	Model              string          `json:"model"`
+	Messages           []localMessage  `json:"messages"`
+	Tools              []openAITool    `json:"tools,omitempty"`
+	Stream             bool            `json:"stream"`
+	ChatTemplateKwargs map[string]bool `json:"chat_template_kwargs,omitempty"`
+}
+
+type localChatResponse struct {
+	Choices []struct {
+		Message struct {
+			Role             string           `json:"role"`
+			Content          *string          `json:"content"`
+			ReasoningContent string           `json:"reasoning_content,omitempty"`
+			ToolCalls        []openAIToolCall `json:"tool_calls,omitempty"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason,omitempty"`
+	} `json:"choices"`
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+	} `json:"usage,omitempty"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+}
+
+func (s *localSession) SendFrame(_ context.Context, frame live.ImageFrame) error {
+	if s.closed.Load() {
+		return errors.New("live: session closed")
+	}
+	if len(frame.JPEG) == 0 {
+		return nil
+	}
+	copied := make([]byte, len(frame.JPEG))
+	copy(copied, frame.JPEG)
+
+	s.mu.Lock()
+	// Always overwrite with the single latest frame — never queue stale frames.
+	s.latestFrame = copied
+	s.latestFrameTime = frame.TimestampMs
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *localSession) SendAudio(_ context.Context, frame live.AudioFrame) error {
+	if s.closed.Load() {
+		return errors.New("live: session closed")
+	}
+	if len(frame.PCM) == 0 {
+		return nil
+	}
+	rate := frame.SampleRate
+	if rate <= 0 {
+		rate = localInputAudioRate
+	}
+	frameDur := time.Duration(len(frame.PCM)/2) * time.Second / time.Duration(rate)
+	rms := pcm16RMS(frame.PCM)
+	now := time.Now()
+
+	var flushPCM []byte
+
+	s.audioMu.Lock()
+	if rms >= s.vadThreshold {
+		if !s.inSpeech {
+			s.inSpeech = true
+			s.speechDuration = 0
+			s.audioBuf = s.audioBuf[:0]
+		}
+		s.lastVoiceAt = now
+		s.speechDuration += frameDur
+		s.audioBuf = append(s.audioBuf, frame.PCM...)
+		if len(s.audioBuf) >= localMaxAudioBytes {
+			flushPCM = make([]byte, localMaxAudioBytes)
+			copy(flushPCM, s.audioBuf[:localMaxAudioBytes])
+			s.audioBuf = s.audioBuf[:0]
+			s.inSpeech = false
+			s.speechDuration = 0
+		}
+	} else if s.inSpeech {
+		s.audioBuf = append(s.audioBuf, frame.PCM...)
+		s.speechDuration += frameDur
+		if now.Sub(s.lastVoiceAt) >= s.vadSilence || len(s.audioBuf) >= localMaxAudioBytes {
+			if s.speechDuration >= s.vadMinSpeech {
+				n := len(s.audioBuf)
+				if n > localMaxAudioBytes {
+					n = localMaxAudioBytes
+				}
+				flushPCM = make([]byte, n)
+				copy(flushPCM, s.audioBuf[:n])
+			}
+			s.audioBuf = s.audioBuf[:0]
+			s.inSpeech = false
+			s.speechDuration = 0
+		}
+	}
+	s.audioMu.Unlock()
+
+	if len(flushPCM) > 0 {
+		wav := EncodePCM16WAV(flushPCM, localInputAudioRate, 1)
+		s.submitUserTurn("", wav)
+	}
+	return nil
+}
+
+func (s *localSession) SendText(_ context.Context, text string) error {
+	if s.closed.Load() {
+		return errors.New("live: session closed")
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil
+	}
+	s.submitUserTurn(trimmed, nil)
+	return nil
+}
+
+func (s *localSession) submitUserTurn(text string, wav []byte) {
+	s.mu.Lock()
+	if s.approvalPending {
+		s.deferredTurns = append(s.deferredTurns, deferredTurn{text: text, audio: wav})
+		s.mu.Unlock()
+		return
+	}
+	gen := s.startGenerationLocked()
+	msg := s.buildUserMessageLocked(text, wav)
+	s.history = append(s.history, msg)
+	s.pruneHistoryLocked()
+	s.mu.Unlock()
+
+	go s.runTurn(gen)
+}
+
+func (s *localSession) SendToolResult(_ context.Context, result live.ToolResult) error {
+	if s.closed.Load() {
+		return errors.New("live: session closed")
+	}
+	payload := result.ResultJSON
+	if payload == "" {
+		if result.OK {
+			payload = result.Output
+		} else {
+			payload = result.Error
+		}
+	}
+	if payload == "" {
+		b, _ := json.Marshal(map[string]any{"ok": result.OK, "status": result.Status})
+		payload = string(b)
+	}
+
+	s.mu.Lock()
+	if s.approvalPending {
+		s.mu.Unlock()
+		return nil
+	}
+	s.history = append(s.history, localMessage{
+		Role:       "tool",
+		ToolCallID: result.CallID,
+		Name:       result.Name,
+		Content:    payload,
+	})
+	s.pruneHistoryLocked()
+	gen := s.startGenerationLocked()
+	s.mu.Unlock()
+
+	go s.runTurn(gen)
+	return nil
+}
+
+func (s *localSession) SetApprovalPending(pending bool) {
+	var queued []deferredTurn
+	s.mu.Lock()
+	wasPending := s.approvalPending
+	s.approvalPending = pending
+	if wasPending && !pending && len(s.deferredTurns) > 0 {
+		queued = s.deferredTurns
+		s.deferredTurns = nil
+	}
+	s.mu.Unlock()
+
+	for _, turn := range queued {
+		if s.closed.Load() {
+			return
+		}
+		s.submitUserTurn(turn.text, turn.audio)
+	}
+}
+
+func (s *localSession) Interrupt(_ context.Context) error {
+	s.mu.Lock()
+	s.generation++
+	cancel := s.activeCancel
+	s.activeCancel = nil
+	s.deferredTurns = nil
+	s.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	return nil
+}
+
+func (s *localSession) Close(_ context.Context) error {
+	if !s.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	s.mu.Lock()
+	s.generation++
+	cancel := s.activeCancel
+	s.activeCancel = nil
+	s.deferredTurns = nil
+	s.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	s.cancel()
+	return nil
+}
+
+func (s *localSession) startGenerationLocked() uint64 {
+	if s.activeCancel != nil {
+		s.activeCancel()
+		s.activeCancel = nil
+	}
+	s.generation++
+	return s.generation
+}
+
+func (s *localSession) isCurrentGeneration(gen uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.generation == gen && !s.closed.Load()
+}
+
+func (s *localSession) buildUserMessageLocked(text string, wav []byte) localMessage {
+	parts := make([]map[string]any, 0, 3)
+	if len(s.latestFrame) > 0 {
+		parts = append(parts, map[string]any{
+			"type": "image_url",
+			"image_url": map[string]string{
+				"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(s.latestFrame),
+			},
+		})
+	}
+	if len(wav) > 0 {
+		parts = append(parts, map[string]any{
+			"type": "input_audio",
+			"input_audio": map[string]string{
+				"data":   base64.StdEncoding.EncodeToString(wav),
+				"format": "wav",
+			},
+		})
+	}
+	if text != "" {
+		parts = append(parts, map[string]any{
+			"type": "text",
+			"text": text,
+		})
+	} else if len(wav) > 0 {
+		parts = append(parts, map[string]any{
+			"type": "text",
+			"text": "Listen to the audio and respond or act on the latest screen frame.",
+		})
+	}
+	if len(parts) == 1 {
+		if t, ok := parts[0]["text"].(string); ok {
+			return localMessage{Role: "user", Content: t}
+		}
+	}
+	return localMessage{Role: "user", Content: parts}
+}
+
+func (s *localSession) pruneHistoryLocked() {
+	// Keep system message (if index 0) plus the last localMaxHistoryMessages messages.
+	hasSystem := len(s.history) > 0 && s.history[0].Role == "system"
+	start := 0
+	if hasSystem {
+		start = 1
+	}
+	nonSys := s.history[start:]
+	if len(nonSys) > localMaxHistoryMessages {
+		trimmed := make([]localMessage, 0, localMaxHistoryMessages+1)
+		if hasSystem {
+			trimmed = append(trimmed, s.history[0])
+		}
+		trimmed = append(trimmed, nonSys[len(nonSys)-localMaxHistoryMessages:]...)
+		s.history = trimmed
+	}
+
+	// Keep only the newest localMaxHistoryImages image_url parts across user messages.
+	imagesSeen := 0
+	for i := len(s.history) - 1; i >= start; i-- {
+		parts, ok := s.history[i].Content.([]map[string]any)
+		if !ok {
+			continue
+		}
+		filtered := make([]map[string]any, 0, len(parts))
+		for _, p := range parts {
+			if p["type"] == "image_url" {
+				imagesSeen++
+				if imagesSeen > localMaxHistoryImages {
+					continue
+				}
+			}
+			filtered = append(filtered, p)
+		}
+		s.history[i].Content = filtered
+	}
+}
+
+func (s *localSession) runTurn(gen uint64) {
+	reqCtx, reqCancel := context.WithCancel(s.ctx)
+	defer reqCancel()
+
+	s.mu.Lock()
+	if s.generation != gen || s.closed.Load() {
+		s.mu.Unlock()
+		return
+	}
+	s.activeCancel = reqCancel
+	msgs := make([]localMessage, len(s.history))
+	copy(msgs, s.history)
+	tools := s.tools
+	s.mu.Unlock()
+
+	reqBody := localChatRequest{
+		Model:    s.modelID,
+		Messages: msgs,
+		Tools:    tools,
+		Stream:   false,
+		ChatTemplateKwargs: map[string]bool{
+			"enable_thinking": s.enableThinking,
+		},
+	}
+	payload, err := json.Marshal(reqBody)
+	if err != nil {
+		s.emitError(gen, live.ErrorProtocol, "marshal local request: "+err.Error(), false)
+		return
+	}
+
+	endpoint := s.baseURL + "/chat/completions"
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		s.emitError(gen, live.ErrorProtocol, "build local request: "+err.Error(), false)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key := strings.TrimSpace(s.cfg.APIKey); key != "" && !strings.HasPrefix(key, "AIza") && !isLoopbackBaseURL(s.baseURL) {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		if reqCtx.Err() != nil || !s.isCurrentGeneration(gen) {
+			return
+		}
+		code := live.ErrorNetwork
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			code = live.ErrorTimeout
+		}
+		s.emitError(gen, code, "local planner request failed: "+err.Error(), true)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		if reqCtx.Err() != nil || !s.isCurrentGeneration(gen) {
+			return
+		}
+		s.emitError(gen, live.ErrorNetwork, "read local response: "+err.Error(), true)
+		return
+	}
+	if !s.isCurrentGeneration(gen) {
+		return
+	}
+
+	if resp.StatusCode >= 400 {
+		msg := strings.TrimSpace(string(body))
+		if len(msg) > 400 {
+			msg = msg[:400]
+		}
+		s.emitError(gen, live.ErrorProtocol, fmt.Sprintf("local planner HTTP %d: %s", resp.StatusCode, msg), resp.StatusCode >= 500)
+		return
+	}
+
+	var parsed localChatResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		s.emitError(gen, live.ErrorProtocol, "decode local response: "+err.Error(), false)
+		return
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		s.emitError(gen, live.ErrorProtocol, parsed.Error.Message, false)
+		return
+	}
+	if len(parsed.Choices) == 0 {
+		s.emitError(gen, live.ErrorProtocol, "local planner returned empty choices", false)
+		return
+	}
+
+	choice := parsed.Choices[0].Message
+	text := ""
+	if choice.Content != nil {
+		text = *choice.Content
+	}
+
+	// Re-check generation before mutating history or emitting events.
+	s.mu.Lock()
+	if s.generation != gen || s.closed.Load() {
+		s.mu.Unlock()
+		return
+	}
+	s.history = append(s.history, localMessage{
+		Role:      "assistant",
+		Content:   text,
+		ToolCalls: choice.ToolCalls,
+	})
+	s.pruneHistoryLocked()
+	s.mu.Unlock()
+
+	if parsed.Usage != nil {
+		s.sink.Emit(live.Event{
+			Type: live.EventUsage,
+			Usage: &live.Usage{
+				InputTokens:  parsed.Usage.PromptTokens,
+				OutputTokens: parsed.Usage.CompletionTokens,
+			},
+		})
+	}
+	if text != "" {
+		s.sink.Emit(live.Event{
+			Type:  live.EventOutputText,
+			Role:  "assistant",
+			Text:  text,
+			Final: true,
+		})
+	}
+	for _, tc := range choice.ToolCalls {
+		if !s.isCurrentGeneration(gen) {
+			return
+		}
+		args := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+		if len(args) == 0 {
+			args = json.RawMessage(`{}`)
+		}
+		s.sink.Emit(live.Event{
+			Type:      live.EventToolCall,
+			CallID:    tc.ID,
+			Name:      tc.Function.Name,
+			Arguments: args,
+		})
+	}
+	if s.isCurrentGeneration(gen) {
+		s.sink.Emit(live.Event{
+			Type:         live.EventTurnEnd,
+			FinishReason: parsed.Choices[0].FinishReason,
+		})
+	}
+}
+
+func (s *localSession) emitError(gen uint64, code, msg string, retryable bool) {
+	if !s.isCurrentGeneration(gen) {
+		return
+	}
+	s.sink.Emit(live.Event{
+		Type:      live.EventError,
+		Code:      code,
+		Message:   msg,
+		Retryable: retryable,
+	})
+}
+
+func toOpenAITools(defs []model.ToolDefinition) []openAITool {
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]openAITool, 0, len(defs))
+	for _, d := range defs {
+		out = append(out, openAITool{
+			Type: "function",
+			Function: openAIToolFuncDef{
+				Name:        d.Name,
+				Description: d.Description,
+				Parameters:  d.InputSchema,
+			},
+		})
+	}
+	return out
+}
+
+func isLoopbackBaseURL(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(lower, "http://127.0.0.1") ||
+		strings.HasPrefix(lower, "http://localhost") ||
+		strings.HasPrefix(lower, "https://127.0.0.1") ||
+		strings.HasPrefix(lower, "https://localhost")
+}
+
+func pcm16RMS(pcm []byte) float64 {
+	samples := len(pcm) / 2
+	if samples == 0 {
+		return 0
+	}
+	var sumSq float64
+	for i := 0; i+1 < len(pcm); i += 2 {
+		s := int16(binary.LittleEndian.Uint16(pcm[i : i+2]))
+		f := float64(s) / 32768.0
+		sumSq += f * f
+	}
+	return math.Sqrt(sumSq / float64(samples))
+}
+
+// EncodePCM16WAV wraps raw little-endian PCM16 samples in a standard 44-byte RIFF WAV header.
+func EncodePCM16WAV(pcm []byte, sampleRate, channels int) []byte {
+	if sampleRate <= 0 {
+		sampleRate = localInputAudioRate
+	}
+	if channels <= 0 {
+		channels = 1
+	}
+	bitsPerSample := 16
+	byteRate := sampleRate * channels * bitsPerSample / 8
+	blockAlign := channels * bitsPerSample / 8
+	dataSize := len(pcm)
+
+	out := make([]byte, 44+dataSize)
+	copy(out[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(out[4:8], uint32(36+dataSize))
+	copy(out[8:12], "WAVE")
+	copy(out[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(out[16:20], 16)
+	binary.LittleEndian.PutUint16(out[20:22], 1) // PCM
+	binary.LittleEndian.PutUint16(out[22:24], uint16(channels))
+	binary.LittleEndian.PutUint32(out[24:28], uint32(sampleRate))
+	binary.LittleEndian.PutUint32(out[28:32], uint32(byteRate))
+	binary.LittleEndian.PutUint16(out[32:34], uint16(blockAlign))
+	binary.LittleEndian.PutUint16(out[34:36], uint16(bitsPerSample))
+	copy(out[36:40], "data")
+	binary.LittleEndian.PutUint32(out[40:44], uint32(dataSize))
+	copy(out[44:], pcm)
+	return out
+}

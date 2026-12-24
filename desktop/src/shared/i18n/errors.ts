@@ -331,7 +331,11 @@ export function localizeLiveEventError(
     return t(locale, 'errors.live.toolEnqueueFailed', { detail: enqueueFailed[1].trim() });
   }
   if (code && LIVE_ERROR_KEYS[code]) {
-    return t(locale, LIVE_ERROR_KEYS[code]);
+    const base = t(locale, LIVE_ERROR_KEYS[code]);
+    if (detail && code === 'protocol') {
+      return `${base} (${detail})`;
+    }
+    return base;
   }
   if (detail) {
     return localizeSidecarMessage(detail, locale);

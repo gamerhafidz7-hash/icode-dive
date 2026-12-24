@@ -1,5 +1,6 @@
 import type { Locale } from './i18n';
 import type { AppSettings, SaveSecretUpdate, SettingsSaveProgress, SettingsSnapshot } from './settings';
+import type { LocalRuntimeApi } from './localRuntime';
 import type { UpdatesApi } from './updates';
 import type * as Gen from './protocol.gen';
 
@@ -194,4 +195,5 @@ export interface DiveApi {
   onLiveEvent(listener: (event: LiveEvent) => void): () => void;
   onLocaleChange(listener: (locale: Locale) => void): () => void;
   updates: UpdatesApi;
+  localRuntime: LocalRuntimeApi;
 }

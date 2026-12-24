@@ -260,6 +260,13 @@ func destructiveReason(toolName string, input json.RawMessage) string {
 			}
 		}
 		return ""
+	case "dexter_act":
+		for _, key := range []string{"instruction", "expected_effect"} {
+			if containsDestructiveToken(fields[key], destructiveWords) {
+				return "destructive action: dexter instruction or expected effect requires confirmation"
+			}
+		}
+		return ""
 	}
 	return ""
 }
@@ -268,6 +275,8 @@ var destructiveWords = []string{
 	"delete", "remove", "trash", "erase", "send", "submit", "purchase", "buy",
 	"pay", "checkout", "publish", "grant", "revoke", "permission", "permissions",
 	"approve", "allow",
+	// Indonesian destructive tokens for expected_effect / instruction safety.
+	"hapus", "kirim", "bayar", "beli", "izinkan", "transfer", "format",
 }
 
 var shellDestructiveWords = []string{

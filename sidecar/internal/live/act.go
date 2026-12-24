@@ -26,6 +26,7 @@ var actAllowedTools = map[string]bool{
 	"press":           true,
 	"scroll":          true,
 	"drag":            true,
+	"dexter_act":      true,
 	"open_url":        true,
 	"open_app":        true,
 	"focus_window":    true,

@@ -62,6 +62,8 @@ function normalizeWorkspaceIdInput(value: string): string {
 function providerSummary(providerId: string, t: Translate): string {
   if (providerId === 'qwen') return t('provider.summary.qwen');
   if (providerId === 'gemini') return t('provider.summary.gemini');
+  if (providerId === 'local')
+    return 'Model lokal / Colab (OpenAI-compatible) + Dexter mouse PC. Tanpa API Key cloud.';
   if (providerId === 'mock') return t('provider.summary.mock');
   return t('provider.summary.realtimeModel');
 }
@@ -255,6 +257,7 @@ export default function OnboardingApp() {
   const orderedProviders = providers.filter((provider) => provider.id !== 'mock');
   const selectedProvider = providers.find((provider) => provider.id === form.liveProvider);
   const isQwen = form.liveProvider === 'qwen';
+  const isLocal = form.liveProvider === 'local';
   const isMock = form.liveProvider === 'mock';
 
   function update<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
@@ -329,7 +332,7 @@ export default function OnboardingApp() {
     if (!form.liveProvider) {
       return t('onboarding.error.chooseProvider');
     }
-    if (!isMock && !snapshot.liveApiKeyConfigured && !liveKeyInput.trim()) {
+    if (!isMock && !isLocal && !snapshot.liveApiKeyConfigured && !liveKeyInput.trim()) {
       return t('onboarding.error.pasteApiKey');
     }
     if (form.liveProvider === 'qwen' && !form.liveWorkspaceId.trim()) {
@@ -584,6 +587,8 @@ export default function OnboardingApp() {
                 <div className="onboarding-hint">
                   {isMock ? (
                     <>{t('onboarding.model.mockHint')}</>
+                  ) : isLocal ? (
+                    <>Model lokal / Colab tidak memerlukan API Key cloud. Kamu bisa menyalakan Colab &amp; Dexter langsung dari menu Settings.</>
                   ) : isQwen ? (
                     <>{t('onboarding.model.qwenHint')}</>
                   ) : (
@@ -617,7 +622,7 @@ export default function OnboardingApp() {
                 </div>
               )}
 
-              {selectedProvider && !isMock && (
+              {selectedProvider && !isMock && !isLocal && (
                 <div className="onboarding-form-grid">
                   <Field
                     label={t('onboarding.field.apiKey')}

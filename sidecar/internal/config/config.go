@@ -28,6 +28,13 @@ const (
 	GroundingOff     = "off"
 	GroundingPrefer  = "prefer"
 	GroundingRequire = "require"
+
+	DefaultLocalBaseURL        = "http://127.0.0.1:11435/v1"
+	DefaultLocalModel          = "gemma-4-12b-it"
+	DefaultDexterWSURL         = "ws://127.0.0.1:8765/ws"
+	DefaultDexterTimeout       = 20 * time.Second
+	DefaultDexterMaxMicroSteps = 4
+	DefaultDexterMaxRounds     = 8
 )
 
 // Features controls safety mechanisms that can be disabled for evaluation
@@ -108,6 +115,15 @@ type Config struct {
 	ClarifyModel     string        `json:"-"`
 	ClarifyAPIKeyEnv string        `json:"-"`
 	ClarifyTimeout   time.Duration `json:"-"`
+
+	LocalBaseURL        string        `json:"-"`
+	LocalModel          string        `json:"-"`
+	LocalThinking       bool          `json:"-"`
+	DexterWSURL         string        `json:"-"`
+	DexterTimeout       time.Duration `json:"-"`
+	DexterMaxMicroSteps int           `json:"-"`
+	DexterMaxRounds     int           `json:"-"`
+	DexterForAll        bool          `json:"-"`
 }
 
 func featureDefaults() *Features {
@@ -134,6 +150,13 @@ func Default() Config {
 		ClarifyGate:            ClarifyEnforce,
 		ClarifyAPIKeyEnv:       "ICODE_DIVE_CLARIFY_API_KEY",
 		ClarifyTimeout:         3 * time.Second,
+		LocalBaseURL:           DefaultLocalBaseURL,
+		LocalModel:             DefaultLocalModel,
+		LocalThinking:          false,
+		DexterWSURL:            DefaultDexterWSURL,
+		DexterTimeout:          DefaultDexterTimeout,
+		DexterMaxMicroSteps:    DefaultDexterMaxMicroSteps,
+		DexterMaxRounds:        DefaultDexterMaxRounds,
 	}
 }
 

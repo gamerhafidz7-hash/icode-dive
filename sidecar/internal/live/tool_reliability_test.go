@@ -148,8 +148,8 @@ func TestToolBridgeMarksUnchangedActionResultContradicted(t *testing.T) {
 	if result.OK == nil || !*result.OK {
 		t.Fatalf("action should execute: %+v", result)
 	}
-	if result.Status != tools.StatusVerified || result.Verdict == nil || result.Verdict.Kind != verify.VerdictContradicted {
-		t.Fatalf("expected contradicted verdict, got %+v", result)
+	if result.Status != tools.StatusUnverified || result.Verdict == nil || result.Verdict.Kind != verify.VerdictContradicted {
+		t.Fatalf("expected unverified contradicted verdict, got %+v", result)
 	}
 }
 
