@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   OverlayAction,
   OverlayActionResult,
+  OverlayDebugEntry,
   OverlayMark,
 } from '../shared/overlay';
 import type { ActionFeedbackMode } from '../shared/settings';
@@ -39,6 +40,7 @@ export default function OverlayApp() {
   const [leaving, setLeaving] = useState<Record<string, boolean>>({});
   const [actions, setActions] = useState<OverlayAction[]>([]);
   const [results, setResults] = useState<Record<string, OverlayActionResult>>({});
+  const [debugEntries, setDebugEntries] = useState<OverlayDebugEntry[]>([]);
   const [viewport, setViewport] = useState<Viewport>(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
@@ -154,6 +156,7 @@ export default function OverlayApp() {
         return next;
       });
     });
+    const offDebug = window.overlay.onDebug(setDebugEntries);
     return () => {
       window.removeEventListener('resize', onResize);
       offMark();
@@ -161,6 +164,7 @@ export default function OverlayApp() {
       offAction();
       offActionResult();
       offActionClear();
+      offDebug();
       for (const timer of removalTimers.current.values()) {
         window.clearTimeout(timer);
       }
@@ -252,6 +256,26 @@ export default function OverlayApp() {
             motion={effectiveMotion === 'subtle' ? 'subtle' : 'full'}
           />
         ))}
+      {debugEntries.length > 0 && (
+        <aside className="debug-hud" aria-hidden="true">
+          <div className="debug-hud-header">
+            <span>Planner Debug Trace</span>
+            <span>{debugEntries.length}</span>
+          </div>
+          <div className="debug-hud-list">
+            {debugEntries.map((entry) => (
+              <div key={entry.id} className={`debug-hud-item kind-${entry.kind}`}>
+                <div className="debug-hud-row">
+                  <span className="debug-hud-tag">{entry.status || entry.kind}</span>
+                  <span className="debug-hud-title">{entry.title}</span>
+                  {entry.coords && <span className="debug-hud-coords">{entry.coords}</span>}
+                </div>
+                {entry.detail && <div className="debug-hud-detail">{entry.detail}</div>}
+              </div>
+            ))}
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

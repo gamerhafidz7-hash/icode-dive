@@ -82,6 +82,18 @@ export interface OverlayActionClear {
   all?: boolean;
 }
 
+export type OverlayDebugKind = 'user' | 'think' | 'tool' | 'result' | 'reply' | 'error';
+
+export interface OverlayDebugEntry {
+  id: string;
+  kind: OverlayDebugKind;
+  title: string;
+  detail?: string;
+  status?: string;
+  coords?: string;
+  createdAt: number;
+}
+
 export interface OverlayApi {
   readonly locale: Locale;
   readonly actionFeedback: ActionFeedbackMode;
@@ -91,5 +103,6 @@ export interface OverlayApi {
   onActionResult(listener: (result: OverlayActionResult) => void): () => void;
   onActionClear(listener: (clear: OverlayActionClear) => void): () => void;
   onActionFeedbackChange(listener: (mode: ActionFeedbackMode) => void): () => void;
+  onDebug(listener: (entries: OverlayDebugEntry[]) => void): () => void;
   onLocaleChange(listener: (locale: Locale) => void): () => void;
 }

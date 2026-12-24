@@ -11,6 +11,7 @@ import type {
   OverlayActionResult,
   OverlayApi,
   OverlayClear,
+  OverlayDebugEntry,
   OverlayMark,
 } from '../shared/overlay';
 import { readBootLocale, subscribeLocale } from './locale';
@@ -65,6 +66,12 @@ const overlayApi: OverlayApi = {
     return () => {
       actionFeedbackListeners.delete(listener);
     };
+  },
+  onDebug: (listener: (entries: OverlayDebugEntry[]) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, entries: OverlayDebugEntry[]) =>
+      listener(entries);
+    ipcRenderer.on(IPC.OVERLAY_DEBUG, handler);
+    return () => ipcRenderer.removeListener(IPC.OVERLAY_DEBUG, handler);
   },
   onLocaleChange: subscribeLocale,
 };

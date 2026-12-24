@@ -10,6 +10,7 @@ import type {
   OverlayActionResult,
   OverlayActionOutcome,
   OverlayClear,
+  OverlayDebugEntry,
   OverlayMark,
   OverlayMarkKind,
   OverlayRect,
@@ -83,6 +84,8 @@ interface ActionRecord {
 
 const DEFAULT_ACTION_TTL_MS = 15_000;
 const ACTION_RESULT_HOLD_MS = 3200;
+const DEBUG_HUD_MAX_ENTRIES = 8;
+const DEBUG_HUD_TTL_MS = 45_000;
 
 export interface OverlayManagerOptions {
   preloadPath: string;
@@ -439,7 +442,52 @@ export class OverlayManager {
     }
   }
 
+  private debugEntries: OverlayDebugEntry[] = [];
+  private debugClearTimer: NodeJS.Timeout | null = null;
+
+  pushDebug(entry: OverlayDebugEntry): void {
+    if (this.disposed) {
+      return;
+    }
+    this.debugEntries = [...this.debugEntries, entry].slice(-DEBUG_HUD_MAX_ENTRIES);
+    if (this.debugClearTimer) {
+      clearTimeout(this.debugClearTimer);
+    }
+    this.debugClearTimer = setTimeout(() => {
+      this.clearDebug();
+    }, DEBUG_HUD_TTL_MS);
+    const primary = screen.getPrimaryDisplay();
+    const state = this.ensureDisplay(primary);
+    if (state.hideTimer) {
+      clearTimeout(state.hideTimer);
+      state.hideTimer = null;
+    }
+    if (!state.window.isDestroyed()) {
+      if (!state.window.isVisible()) {
+        state.window.showInactive();
+      }
+      if (state.loaded) {
+        state.window.webContents.send(IPC.OVERLAY_DEBUG, this.debugEntries);
+      }
+    }
+  }
+
+  clearDebug(): void {
+    if (this.debugClearTimer) {
+      clearTimeout(this.debugClearTimer);
+      this.debugClearTimer = null;
+    }
+    this.debugEntries = [];
+    for (const state of this.displays.values()) {
+      if (!state.window.isDestroyed() && state.loaded) {
+        state.window.webContents.send(IPC.OVERLAY_DEBUG, []);
+      }
+      this.scheduleHideIfEmpty(state);
+    }
+  }
+
   handleDisplayChange(): void {
+    this.clearDebug();
     this.clearAll(true);
     const states = [...this.displays.values()];
     this.displays.clear();
@@ -459,6 +507,7 @@ export class OverlayManager {
       return;
     }
     this.disposed = true;
+    this.clearDebug();
     this.clearAll(true);
     for (const state of this.displays.values()) {
       if (state.hideTimer) {
@@ -556,6 +605,9 @@ export class OverlayManager {
       for (const result of state.actionResults.values()) {
         window.webContents.send(IPC.OVERLAY_ACTION_RESULT, result);
       }
+      if (this.debugEntries.length > 0 && display.id === screen.getPrimaryDisplay().id) {
+        window.webContents.send(IPC.OVERLAY_DEBUG, this.debugEntries);
+      }
     });
     window.on('closed', () => {
       if (this.displays.get(display.id) === state) {
@@ -567,7 +619,9 @@ export class OverlayManager {
   }
 
   private scheduleHideIfEmpty(state: DisplayState): void {
-    if (state.marks.size > 0 || state.actions.size > 0) {
+    const keepForDebug =
+      this.debugEntries.length > 0 && state.displayId === screen.getPrimaryDisplay().id;
+    if (state.marks.size > 0 || state.actions.size > 0 || keepForDebug) {
       return;
     }
     if (state.hideTimer) {
@@ -575,7 +629,14 @@ export class OverlayManager {
     }
     state.hideTimer = setTimeout(() => {
       state.hideTimer = null;
-      if (state.marks.size === 0 && state.actions.size === 0 && !state.window.isDestroyed()) {
+      const stillKeepForDebug =
+        this.debugEntries.length > 0 && state.displayId === screen.getPrimaryDisplay().id;
+      if (
+        state.marks.size === 0 &&
+        state.actions.size === 0 &&
+        !stillKeepForDebug &&
+        !state.window.isDestroyed()
+      ) {
         state.window.hide();
       }
     }, 240);
