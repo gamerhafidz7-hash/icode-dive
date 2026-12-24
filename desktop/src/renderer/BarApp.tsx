@@ -361,10 +361,14 @@ export default function BarApp() {
         setLocalError(tRef.current('bar.error.noProvider'));
         return false;
       }
+      const selectedModel =
+        provider === 'local'
+          ? snapshot.settings.localModel.trim() || undefined
+          : snapshot.settings.liveModel || undefined;
       await liveRef.current?.start(
         {
           provider,
-          model: snapshot.settings.liveModel || undefined,
+          model: selectedModel,
           region: snapshot.settings.liveRegion || undefined,
           workspaceId: snapshot.settings.liveWorkspaceId || undefined,
           outputAudio: snapshot.settings.liveSpeakReplies !== false,
