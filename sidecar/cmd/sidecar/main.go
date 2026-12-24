@@ -63,6 +63,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	localBaseURL := fs.String("local-base-url", envOrDefault("ICODE_DIVE_LOCAL_BASE_URL", defaults.LocalBaseURL), "OpenAI-compatible base URL for local/Colab planner (e.g. colab-llm router)")
 	localModel := fs.String("local-model", envOrDefault("ICODE_DIVE_LOCAL_MODEL", defaults.LocalModel), "model id for local/Colab planner")
 	localThinking := fs.Bool("local-thinking", envBool("ICODE_DIVE_LOCAL_THINKING"), "enable model thinking by default for local planner (Gemma 4)")
+	localAudioMode := fs.String("local-audio-mode", envOrDefault("ICODE_DIVE_LOCAL_AUDIO_MODE", defaults.LocalAudioMode), "audio input mode for local planner: stt_gemini, native, or off")
+	localSTTModel := fs.String("local-stt-model", envOrDefault("ICODE_DIVE_LOCAL_STT_MODEL", defaults.LocalSTTModel), "Google AI Studio STT model id when local-audio-mode=stt_gemini")
 	dexterWSURL := fs.String("dexter-ws-url", envOrDefault("ICODE_DIVE_DEXTER_WS_URL", defaults.DexterWSURL), "WebSocket URL for local Dexter-1 vla_protocol server")
 	dexterTimeout := fs.Duration("dexter-timeout", defaults.DexterTimeout, "default timeout per dexter_act instruction")
 	dexterMaxMicroSteps := fs.Int("dexter-max-micro-steps", defaults.DexterMaxMicroSteps, "max micro steps applied per Dexter actions response")
@@ -145,6 +147,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg.LocalBaseURL = strings.TrimSpace(*localBaseURL)
 	cfg.LocalModel = strings.TrimSpace(*localModel)
 	cfg.LocalThinking = *localThinking
+	cfg.LocalAudioMode = strings.TrimSpace(*localAudioMode)
+	cfg.LocalSTTModel = strings.TrimSpace(*localSTTModel)
 	cfg.DexterWSURL = strings.TrimSpace(*dexterWSURL)
 	cfg.DexterTimeout = *dexterTimeout
 	cfg.DexterMaxMicroSteps = *dexterMaxMicroSteps
@@ -172,9 +176,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	svc.RegisterLiveAdapter(liveproviders.NewQwenAdapter())
 	svc.RegisterLiveAdapter(liveproviders.NewGeminiAdapter())
 	svc.RegisterLiveAdapter(liveproviders.NewLocalAdapterWithOptions(liveproviders.LocalOptions{
-		DefaultBaseURL:  cfg.LocalBaseURL,
-		DefaultModel:    cfg.LocalModel,
-		EnableThinking:  cfg.LocalThinking,
+		DefaultBaseURL: cfg.LocalBaseURL,
+		DefaultModel:   cfg.LocalModel,
+		EnableThinking: cfg.LocalThinking,
+		AudioMode:      cfg.LocalAudioMode,
+		STTModel:       cfg.LocalSTTModel,
 	}))
 	srv := buildServer(stdin, stdout, svc)
 

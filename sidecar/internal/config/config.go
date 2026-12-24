@@ -31,6 +31,8 @@ const (
 
 	DefaultLocalBaseURL        = "http://127.0.0.1:11435/v1"
 	DefaultLocalModel          = "gemma-4-12b-it"
+	DefaultLocalAudioMode      = "stt_gemini"
+	DefaultLocalSTTModel       = "gemini-transcribe-1"
 	DefaultDexterWSURL         = "ws://127.0.0.1:8765/ws"
 	DefaultDexterTimeout       = 20 * time.Second
 	DefaultDexterMaxMicroSteps = 4
@@ -119,6 +121,8 @@ type Config struct {
 	LocalBaseURL        string        `json:"-"`
 	LocalModel          string        `json:"-"`
 	LocalThinking       bool          `json:"-"`
+	LocalAudioMode      string        `json:"-"`
+	LocalSTTModel       string        `json:"-"`
 	DexterWSURL         string        `json:"-"`
 	DexterTimeout       time.Duration `json:"-"`
 	DexterMaxMicroSteps int           `json:"-"`
@@ -153,6 +157,8 @@ func Default() Config {
 		LocalBaseURL:           DefaultLocalBaseURL,
 		LocalModel:             DefaultLocalModel,
 		LocalThinking:          false,
+		LocalAudioMode:         DefaultLocalAudioMode,
+		LocalSTTModel:          DefaultLocalSTTModel,
 		DexterWSURL:            DefaultDexterWSURL,
 		DexterTimeout:          DefaultDexterTimeout,
 		DexterMaxMicroSteps:    DefaultDexterMaxMicroSteps,

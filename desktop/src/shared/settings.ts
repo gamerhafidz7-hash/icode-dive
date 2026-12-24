@@ -11,6 +11,8 @@ export type PolicyMode = 'dry-run' | 'review' | 'auto';
 
 export type ActionFeedbackMode = 'auto' | 'full' | 'subtle' | 'off';
 
+export type LocalAudioMode = 'stt_gemini' | 'native' | 'off';
+
 export interface AppSettings {
   version: 1;
   liveProvider: string;
@@ -29,6 +31,8 @@ export interface AppSettings {
   localBaseUrl: string;
   localModel: string;
   localVisionEnabled: boolean;
+  localAudioMode: LocalAudioMode;
+  localSttModel: string;
   localIdleShutdownMin: number;
   localShutdownOnClose: boolean;
   dexterEnabled: boolean;
@@ -71,6 +75,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   localBaseUrl: 'http://127.0.0.1:11435/v1',
   localModel: 'gemma-4-12b-it',
   localVisionEnabled: true,
+  localAudioMode: 'stt_gemini',
+  localSttModel: 'gemini-transcribe-1',
   localIdleShutdownMin: 20,
   localShutdownOnClose: true,
   dexterEnabled: true,
@@ -79,6 +85,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 const POLICY_MODES = new Set<PolicyMode>(['dry-run', 'review', 'auto']);
 const ACTION_FEEDBACK_MODES = new Set<ActionFeedbackMode>(['auto', 'full', 'subtle', 'off']);
+const LOCAL_AUDIO_MODES = new Set<LocalAudioMode>(['stt_gemini', 'native', 'off']);
 
 export const ACTION_FEEDBACK_ARG_PREFIX = '--icode-dive-action-feedback=';
 
@@ -160,6 +167,12 @@ export function normalizeSettings(raw: unknown): AppSettings {
       asString(input.localModel, DEFAULT_SETTINGS.localModel).trim() ||
       DEFAULT_SETTINGS.localModel,
     localVisionEnabled: asBoolean(input.localVisionEnabled, DEFAULT_SETTINGS.localVisionEnabled),
+    localAudioMode: LOCAL_AUDIO_MODES.has(input.localAudioMode as LocalAudioMode)
+      ? (input.localAudioMode as LocalAudioMode)
+      : DEFAULT_SETTINGS.localAudioMode,
+    localSttModel:
+      asString(input.localSttModel, DEFAULT_SETTINGS.localSttModel).trim() ||
+      DEFAULT_SETTINGS.localSttModel,
     localIdleShutdownMin:
       typeof input.localIdleShutdownMin === 'number' && Number.isFinite(input.localIdleShutdownMin)
         ? Math.max(0, Math.min(240, Math.trunc(input.localIdleShutdownMin)))
