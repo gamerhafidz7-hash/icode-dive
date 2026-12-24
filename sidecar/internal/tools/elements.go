@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/icodehq/icode-dive/sidecar/internal/desktop"
 )
@@ -168,6 +169,209 @@ func elementInfoList(elements []desktop.Element, window desktop.WindowInfo) []El
 		})
 	}
 	return out
+}
+
+var nonElementQueries = map[string]bool{
+	"当前鼠标位置": true, "鼠标位置": true, "当前鼠标": true, "鼠标": true,
+	"当前光标位置": true, "光标位置": true,
+	"cursor": true, "current mouse position": true, "mouse position": true,
+	"current cursor position": true, "here": true, "there": true,
+	"这里": true, "那里": true, "这个位置": true, "那个位置": true,
+}
+
+var genericElementQueries = map[string]bool{
+	"按钮": true, "链接": true, "标签": true, "输入框": true, "选项": true,
+	"菜单": true, "子菜单": true, "元素": true, "控件": true, "这个": true, "那个": true, "它": true,
+	"button": true, "link": true, "tab": true, "field": true, "input": true,
+	"box": true, "item": true, "option": true, "element": true, "control": true,
+	"menu": true, "submenu": true, "it": true, "this": true, "that": true,
+}
+
+func normalizeQueryText(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	var b strings.Builder
+	for _, r := range value {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else if unicode.IsSpace(r) {
+			b.WriteByte(' ')
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+func compactQueryText(value string) string {
+	return strings.ReplaceAll(normalizeQueryText(value), " ", "")
+}
+
+func isInvalidElementQuery(query string) bool {
+	normalized := normalizeQueryText(query)
+	if normalized == "" {
+		return true
+	}
+	compact := compactQueryText(query)
+	if nonElementQueries[normalized] || nonElementQueries[compact] {
+		return true
+	}
+	if genericElementQueries[normalized] || genericElementQueries[compact] {
+		return true
+	}
+	for _, prefix := range []string{"这个", "那个", "该", "the ", "this ", "that ", "a ", "an "} {
+		rest := strings.TrimSpace(strings.TrimPrefix(normalized, prefix))
+		if rest == normalized {
+			continue
+		}
+		if genericElementQueries[rest] || genericElementQueries[compactQueryText(rest)] {
+			return true
+		}
+	}
+	return false
+}
+
+// scoreElementField compares a target query with one accessibility field using
+// language-independent normalization: exact compact equality, containment in
+// either direction, then token containment. No app names or control suffixes
+// are hardcoded; generic controls are handled by element roles and the model's
+// element_id preference.
+func scoreElementField(query, field string) float64 {
+	q := compactQueryText(query)
+	f := compactQueryText(field)
+	if q == "" || f == "" {
+		return 0
+	}
+	if q == f {
+		return 1.0
+	}
+	if len([]rune(f)) >= 2 && strings.Contains(q, f) {
+		// The model wrote "赞同数按钮" or "Save button" while the accessible
+		// control is named "赞同数" / "Save". The longer the contained label,
+		// the more specific the match.
+		return 0.82
+	}
+	if len([]rune(q)) >= 2 && strings.Contains(f, q) {
+		return 0.86
+	}
+	qWords := strings.Fields(normalizeQueryText(query))
+	fWords := strings.Fields(normalizeQueryText(field))
+	if len(qWords) > 0 && len(fWords) > 0 {
+		matched := 0
+		for _, qw := range qWords {
+			for _, fw := range fWords {
+				if qw == fw || (len([]rune(qw)) >= 2 && strings.Contains(fw, qw)) {
+					matched++
+					break
+				}
+			}
+		}
+		if matched == len(qWords) {
+			return 0.78
+		}
+	}
+	return 0
+}
+
+// matchElementByQuery resolves a model/user target query against the current
+// accessibility element table before paying for a visual grounding call. It is
+// intentionally conservative: a match must be unique and reasonably strong.
+func matchElementByQuery(elements []desktop.Element, query string) (desktop.Element, float64, bool) {
+	if len(elements) == 0 || isInvalidElementQuery(query) {
+		return desktop.Element{}, 0, false
+	}
+	type candidate struct {
+		el        desktop.Element
+		score     float64
+		matchLen  int
+		layerRank int
+	}
+	var candidates []candidate
+	for _, el := range elements {
+		if el.Rect.Width <= 0 || el.Rect.Height <= 0 {
+			continue
+		}
+		score := 0.0
+		matchLen := 0
+		fields := []string{el.Name, el.Description, el.Identifier, el.Value}
+		for _, field := range fields {
+			if s := scoreElementField(query, field); s > score {
+				score = s
+				matchLen = len([]rune(compactQueryText(field)))
+			}
+		}
+		if score < 0.7 {
+			continue
+		}
+		candidates = append(candidates, candidate{
+			el: el, score: score, matchLen: matchLen, layerRank: elementLayerRank(el.Layer),
+		})
+	}
+	if len(candidates) == 0 {
+		return desktop.Element{}, 0, false
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if math.Abs(candidates[i].score-candidates[j].score) > 0.001 {
+			return candidates[i].score > candidates[j].score
+		}
+		if candidates[i].matchLen != candidates[j].matchLen {
+			return candidates[i].matchLen > candidates[j].matchLen
+		}
+		return candidates[i].layerRank > candidates[j].layerRank
+	})
+	best := candidates[0]
+	if len(candidates) > 1 {
+		second := candidates[1]
+		if best.score-second.score < 0.08 && best.matchLen == second.matchLen && best.layerRank == second.layerRank &&
+			normalizeQueryText(best.el.Name) != normalizeQueryText(second.el.Name) {
+			return desktop.Element{}, 0, false
+		}
+	}
+	return best.el, math.Min(best.score, 1.0), true
+}
+
+const maxActionElements = 24
+
+var actionableElementRoles = map[string]bool{
+	"button": true, "splitbutton": true, "link": true, "tab": true, "tabitem": true,
+	"menuitem": true, "menu": true, "checkbox": true, "radiobutton": true, "combobox": true,
+	"textfield": true, "edit": true, "searchfield": true, "textarea": true,
+	"listitem": true, "treeitem": true, "slider": true, "spinner": true, "option": true,
+	"switch": true, "toggle": true, "image": true, "custom": true,
+}
+
+func truncateElementText(value string, limit int) string {
+	runes := []rune(strings.TrimSpace(value))
+	if len(runes) <= limit {
+		return string(runes)
+	}
+	return string(runes[:limit]) + "…"
+}
+
+// actionElementInfoList returns a compact, actionable subset of the fresh
+// accessibility table for post-action tool results. Sending all 150 elements
+// after every action bloats the realtime conversation context; the model only
+// needs the controls it can target. Full tables remain available via observe.
+func actionElementInfoList(elements []desktop.Element, window desktop.WindowInfo) []ElementInfo {
+	filtered := make([]desktop.Element, 0, maxActionElements)
+	for _, el := range elements {
+		role := strings.ToLower(strings.TrimSpace(el.Role))
+		if !actionableElementRoles[role] {
+			continue
+		}
+		copied := el
+		copied.Name = truncateElementText(copied.Name, 40)
+		copied.Description = ""
+		copied.Value = ""
+		copied.Layer = ""
+		copied.Focused = false
+		copied.Sensitive = false
+		filtered = append(filtered, copied)
+		if len(filtered) >= maxActionElements {
+			break
+		}
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	return elementInfoList(filtered, window)
 }
 
 // findElementMatch re-finds an element after a fresh accessibility scan. IDs

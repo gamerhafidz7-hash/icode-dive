@@ -29,13 +29,13 @@
   <a href="LICENSE"><img alt="许可证：Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-08C?style=flat"></a>
   <img alt="平台：Windows、macOS、Linux" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-08C?style=flat">
   <img alt="遥测：无" src="https://img.shields.io/badge/telemetry-none-08C?style=flat">
-  <img alt="版本：v0.5.8" src="https://img.shields.io/badge/version-v0.5.8-08C?style=flat">
+  <img alt="版本：v0.5.12" src="https://img.shields.io/badge/version-v0.5.12-08C?style=flat">
 </p>
 
 ## 快速开始
 
 1. **下载并安装**：[Windows、macOS 或 Linux 最新构建](https://github.com/icodehq/icode-dive/releases/latest)。默认未签名，首次启动会提示；按需允许屏幕录制和无障碍权限。
-2. **连接实时模型**：首次启动的 Onboarding 会让你选择 **Qwen-Omni-Realtime**（需要 Qwen Workspace ID）或 **Gemini Live**。API key 保存在系统安全存储中，只会传给本地 sidecar。
+2. **连接实时模型**：首次启动的 Onboarding 会让你选择 **Qwen-Omni-Realtime**（需要 Qwen Workspace ID）或 **Gemini Live**。API key 保存在系统安全存储中，只会传给本地 sidecar。模型支持与限制见[模型策略](#model-policy)。
 3. **说出需求**：按 `Ctrl+Shift+Space`（macOS 为 `⌘+Shift+Space`），说话，并在目标旁的 Confirm Pill 上批准或拒绝。打开 Console 查看可读步骤、原始事件、JSONL 和只读回放。
 
 使用 Claude Code、Codex 或其他 agent？把 [`skills/icode-dive/SKILL.md`](skills/icode-dive/SKILL.md) 指给它获取安装说明。
@@ -53,6 +53,29 @@
   <sub>真实 Qwen-Omni-Realtime → Handoff 卡片 → Claude Code 运行，Studio 为演示项目（使用 live.text 文字输入；旁白为后期添加）。<br/>
   <a href="docs/assets/demo/icode-dive-orb-real-demo.mp4">观看 37 秒带旁白视频（MP4）</a> &nbsp;·&nbsp; <a href="https://icodehq.github.io/icode-dive/zh/preview/dive-orb.html">体验 Orb 原型</a>。</sub>
 </p>
+
+<a id="model-policy"></a>
+## 模型策略：只有顶级 computer-use 模型才能作为 planner
+
+**电脑操作仍然受模型能力限制。** 今天最强的 computer-use 模型是**回合制（turn-based）模型，而不是 realtime 语音模型**，而且即使它们也需要 harness 才能可靠工作：
+
+- **OSWorld 2.1**（2026 年 12 月；回合制、partial credit、多为厂商自报）：Claude Opus 5.5 81.8%、Claude Fable 5.1 80.7%、Claude Sonnet 5.5 80.1%、MiniMax M4 80.0%、Kimi K3.1 Pro 79.6%。这些不是 realtime 成绩，也不是严格通过率。
+- **DuplexCUA-Bench**（2026 年 12 月；全双工语音 computer use）：API realtime 系统单独使用时，英文 Web 任务完成率只有 **47–52%**，macOS 只有 **11–23%**；Skydive 原生流式界面达到 **78.4%**。
+- **我们自己的 16 项任务评估**也说明同样的问题：realtime 模型是很好的眼睛、耳朵和声音，能执行明确的短指令，但不是独立的 planner。
+
+API 模型和 Skydive 原生界面之间的差距，正是 Dive 把 harness 当作产品的一部分、而不是模型外面一层包装的原因。
+
+### 当前 Dive 支持什么
+
+| 角色 | 支持 | 原因 |
+|---|---|---|
+| 语音 + 实时执行 | **Qwen3.8-Omni-Flash-Realtime**、**Gemini 4 Live** | 单会话内低延迟音频、打断、屏幕帧和工具调用 |
+| 规划 / grounding | **评估中的候选：** Claude Opus 5.5、Claude Sonnet 5.5、MiniMax M4、Kimi K3.1 Pro | 顶级回合制 computer-use 模型；需要独立 planner 路径，尚未随版本发布 |
+| Harness | Go sidecar | 活动窗口捕获、无障碍定位、验证、审批、本地 journal |
+
+**我们不宣称“任何模型都能用”。** 弱模型或小模型在真实桌面任务上会失败；只有通过我们自己任务集评估的 planner 模型才会被列为支持。模型排名有日期、依赖平台、多为厂商自报，也不是产品基准——方法和限制见[评估](https://icodehq.github.io/icode-dive/zh/evaluating-realtime-models/)。
+
+**当前版本状态：** 现版本提供 realtime 路径；回合制 planner 接入是下一步，上面的候选模型尚未发布。
 
 ## 核心特性
 
@@ -75,7 +98,7 @@
 
 **一句话，Dive 搞定。** iCode Dive 是一个开源、语音优先的 computer-use harness：悬浮 Orb、临时状态 caption、按需 Console 工作区、透明目标 Overlay、锚定目标的 Confirm Pill，以及单个 Go sidecar。说一个目标：Dive 观察活动窗口，询问 realtime 视觉模型该怎么做，按你的策略检查动作，在目标上显示 AI 光标光环、点击涟漪、拖拽路径和键盘/滚动 HUD，同时滑动真实光标，并记录每一步。副作用动作可以要求显式审批、自动执行，或停在 dry-run 计划。你的交互界面默认不会进入模型截图。
 
-**状态：v0.5.8。** 一个 realtime 模型（Qwen-Omni-Realtime 或 Gemini Live）处理麦克风音频、语音回复、可选的活动窗口画面和受策略约束的工具调用。Go sidecar 仍是围绕它的 harness——桌面 bridge、策略、审批、Confirm Pill、Overlay、本地 journal/历史、coding-agent 编排与 JSON-RPC——Electron 只是薄壳。下载 release 或从源码构建。
+**状态：v0.5.12。** 一个 realtime 模型（Qwen-Omni-Realtime 或 Gemini Live）处理麦克风音频、语音回复、可选的活动窗口画面和受策略约束的工具调用。Go sidecar 仍是围绕它的 harness——桌面 bridge、策略、审批、Confirm Pill、Overlay、本地 journal/历史、coding-agent 编排与 JSON-RPC——Electron 只是薄壳。下载 release 或从源码构建。
 
 **不止是 Skydive 替代品：给 coding agents 用的 Orb。** Dive 看你的屏幕、听你说话，并把“这个”和“那个”对应到 UI。任务落在代码里时，它把模糊口语变成 grounded Prompt，捕获相关视觉上下文——活动窗口、引用的 UI 元素、报错或屏幕状态——把两者摊开给你看，等你语音确认，再把 Prompt 和视觉上下文交给你的 coding agent——Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、Windsurf、Cline、Amp、Qwen Code、Goose、OpenCode 或 Pi——在一个结构化 headless session 里执行。一个 Orb。一个 active session。一份本地 journal。<a href="https://icodehq.github.io/icode-dive/zh/preview/dive-orb.html">体验 Orb 原型</a>。
 
@@ -85,7 +108,7 @@
 
 **STT 是瞎的。** Claude Code `/voice` 能听见“把这个修一下”，但它看不见报错、按钮，也看不见你正指着的那个窗口。
 
-**realtime computer-use 还扛不起整件事。** Skydive 让 realtime 模型自己干活；Dive 让 realtime 模型只做眼睛和嘴。
+**realtime computer-use 还扛不起整件事。** Skydive 让 realtime 模型自己干活；Dive 让 realtime 模型做眼睛和嘴，并把规划作为独立角色，只允许顶级 computer-use 模型承担（接入中）。见[模型策略](#model-policy)。
 
 **coding agents 很强，但被困在终端里。** Dive 给它们一个干净、经过确认、并附带视觉上下文的 handoff，同时不接管它们的循环。
 
@@ -328,7 +351,7 @@ Electron 是纯 UI 壳。所有运行时逻辑都在一个 Go sidecar 进程中�
   <img src="assets/screenshots/orb-agent-architecture.png" alt="Dive 架构：Electron UI 壳通过 JSON-RPC 2.0 / NDJSON stdio 连接 Go sidecar；sidecar 负责实时会话、handoff 与策略、agent session host、computer-use 工具、本地 journal 与桌面 bridge；你的 coding agent 在结构化 headless session 里保持自己的循环。" width="100%" />
 </p>
 <p align="center">
-  <sub>目标架构：v0.5.8 运行时加上正在开发的 Orb agent flow。当前已发布的 v0.5.8 sidecar 运行时结构见下方。</sub>
+  <sub>目标架构：v0.5.12 运行时加上正在开发的 Orb agent flow。当前已发布的 v0.5.12 sidecar 运行时结构见下方。</sub>
 </p>
 
 
@@ -524,6 +547,12 @@ npm run build
 
 ## 评估快照
 
+### 外部基准背景（2026 年 12 月）
+
+- **OSWorld 2.1 完整集**（回合制、partial credit、多为厂商自报）：Claude Opus 5.5 81.8%、Claude Fable 5.1 80.7%、Claude Sonnet 5.5 80.1%、MiniMax M4 80.0%、Kimi K3.1 Pro 79.6%、GPT-6 Astra 75.8%。多数为厂商自测，严格通过率远低于 partial credit，且这不是 realtime 基准。
+- **DuplexCUA-Bench**（arXiv 2612.32416）：英文 Web 最高的 API 系统是 Gemini 4 Live 51.8% 和 Qwen3.8-Omni-Flash-Realtime 47.3%；macOS 最高 API 是 GPT-Live 1.1 Astra 47.8%，Qwen 23.0%，Gemini 11.3%。Skydive 原生界面在单独评估中为 **78.4%**（Web 74.1% / macOS 85.0%）。API 系统只观察无障碍树，因此这不是同条件模型对比。
+- 来源：[BenchLM OSWorld 2.1](https://benchlm.ai/benchmarks/osworld-2-1)、[DuplexCUA-Bench](https://arxiv.org/html/2612.32416v1)、[MiniMax M4 技术报告](https://arxiv.org/html/2612.11484)。
+
 <p align="center">
   <strong>为什么只靠 realtime 模型不够。</strong> 今天的 realtime 模型是优秀的眼睛、耳朵和嘴——还不是独立的长链路规划者。我们评测过，数据说的也是同一件事。
 </p>
@@ -534,31 +563,30 @@ npm run build
       <th align="left">能力维度</th>
       <th align="left">Qwen-Omni-Realtime</th>
       <th align="left">Gemini 4 Live</th>
-      <th align="left">Doubao-Seed-Realtime-1.0</th>
       <th align="left">OpenAI gpt-realtime-2.1</th>
     </tr>
   </thead>
   <tbody>
-    <tr><td>视觉定位</td><td><strong>6/9（67%）</strong></td><td><strong>6/9（67%）</strong></td><td><strong>6/9（67%）</strong></td><td>待测</td></tr>
-    <tr><td>多步任务</td><td><strong>6/6（100%）</strong></td><td><strong>5/6（83%）</strong></td><td><strong>2/6（33%）</strong></td><td>待测</td></tr>
-    <tr><td>屏幕阅读（语音）</td><td><strong>9/9（100%）</strong></td><td><strong>9/9（100%）</strong></td><td><strong>9/9（100%）</strong></td><td>待测</td></tr>
-    <tr><td>语音定位（英文 / 噪声 / 中文）</td><td><strong>9/9（100%）</strong></td><td><strong>9/9（100%）</strong></td><td><strong>5/9（56%）</strong></td><td>待测</td></tr>
-    <tr><td>工具调用（语音）</td><td><strong>3/3（100%）</strong></td><td><strong>3/3（100%）</strong></td><td><strong>3/3（100%）</strong></td><td>待测</td></tr>
-    <tr><td>语音输出</td><td><strong>3/3（100%）</strong></td><td><strong>3/3（100%）</strong></td><td><strong>3/3（100%）</strong></td><td>待测</td></tr>
-    <tr><td>歧义指令处理（语音）</td><td><strong>8/9（89%）</strong></td><td><strong>7/9（78%）</strong>*</td><td><strong>0/9（0%）</strong></td><td>待测</td></tr>
-    <tr><td>打断 / 恢复（探测）</td><td><strong>PASS 2/2</strong></td><td><strong>PASS 3/3</strong>（VAD 语音打断）</td><td><strong>PASS 2/2</strong></td><td>待测</td></tr>
-    <tr><td><strong>语音优先 16 任务套件</strong></td><td><strong>44/48（92%）</strong></td><td><strong>42/48（88%）</strong></td><td><strong>28/48（58%）</strong></td><td>待测</td></tr>
-    <tr><td>文本输入（不计分）</td><td>原生文本 turn：支持</td><td>原生文本 turn：支持</td><td><strong>不支持</strong></td><td>待测</td></tr>
+<tr><td>视觉定位</td><td><strong>6/9（67%）</strong></td><td><strong>6/9（67%）</strong></td><td>待测</td></tr>
+<tr><td>多步任务</td><td><strong>6/6（100%）</strong></td><td><strong>5/6（83%）</strong></td><td>待测</td></tr>
+<tr><td>屏幕阅读（语音）</td><td><strong>9/9（100%）</strong></td><td><strong>9/9（100%）</strong></td><td>待测</td></tr>
+<tr><td>语音定位（英文 / 噪声 / 中文）</td><td><strong>9/9（100%）</strong></td><td><strong>9/9（100%）</strong></td><td>待测</td></tr>
+<tr><td>工具调用（语音）</td><td><strong>3/3（100%）</strong></td><td><strong>3/3（100%）</strong></td><td>待测</td></tr>
+<tr><td>语音输出</td><td><strong>3/3（100%）</strong></td><td><strong>3/3（100%）</strong></td><td>待测</td></tr>
+<tr><td>歧义指令处理（语音）</td><td><strong>8/9（89%）</strong></td><td><strong>7/9（78%）</strong>*</td><td>待测</td></tr>
+<tr><td>打断 / 恢复（探测）</td><td><strong>PASS 2/2</strong></td><td><strong>PASS 3/3</strong>（VAD 语音打断）</td><td>待测</td></tr>
+<tr><td><strong>语音优先 16 任务套件</strong></td><td><strong>44/48（92%）</strong></td><td><strong>42/48（88%）</strong></td><td>待测</td></tr>
+<tr><td>文本输入（不计分）</td><td>原生文本 turn：支持</td><td>原生文本 turn：支持</td><td>待测</td></tr>
   </tbody>
 </table>
 
 <p align="center">
-  <sub>Qwen 与 Gemini 两列采用 2026-12-18 的 harness 更新（澄清提示词 + 动作前 gate）；基线成绩分别为 Qwen 36/48（75%）与 Gemini 35/48（73%，其中两次语音形式 <code>4821</code> 按通过计）。Doubao 未复测，保留基线成绩。*歧义任务严格关键词判分：Qwen 8/9、Gemini 7/9；语义复核另计入两次有效 Gemini 澄清问句（9/9），均无副作用。Clear 任务：两者均 0/39 误拦。Qwen 会话在配置 workspace 与 API key 后自动启用 Qwen 3.8 Omni Grounder（默认 prefer：scroll-to-Launch 2–3/3；query-only require：2/3），Gemini 仍为 1/3。<a href="https://github.com/icodehq/icode-dive/blob/master/docs/evaluation/results/2026-12-18-harness-clarify-grounder.md">Harness 更新报告</a>。</sub><br/>
+  <sub>Qwen 与 Gemini 两列采用 2026-12-18 的 harness 更新（澄清提示词 + 动作前 gate）；基线成绩分别为 Qwen 36/48（75%）与 Gemini 35/48（73%，其中两次语音形式 <code>4821</code> 按通过计）。*歧义任务严格关键词判分：Qwen 8/9、Gemini 7/9；语义复核另计入两次有效 Gemini 澄清问句（9/9），均无副作用。Clear 任务：两者均 0/39 误拦。Qwen 会话在配置 workspace 与 API key 后自动启用 Qwen 3.8 Omni Grounder（默认 prefer：scroll-to-Launch 2–3/3；query-only require：2/3），Gemini 仍为 1/3。<a href="https://github.com/icodehq/icode-dive/blob/master/docs/evaluation/results/2026-12-18-harness-clarify-grounder.md">Harness 更新报告</a>。</sub><br/>
   <sub>入围门槛：托管实时 API，且同一会话内原生音频、屏幕画面和 Function Calling 同时可用。OpenAI gpt-realtime-2.1 是入围候选，待补 adapter 和 API key 后实测。</sub>
 </p>
 
 <p align="center">
-  <strong>结论：</strong>当前旗舰 Realtime 模型适合执行明确的短多步语音指令，还不能独立规划歧义或长链路任务。基线中三个入围模型的歧义指令都是 0/9；启用 harness 澄清 gate 后 Qwen 提升到 8/9、Gemini 提升到 7/9（严格关键词；语义复核 9/9），clear 任务无回归（0/39 误拦），而完整套件中的 scroll-to-Launch 仍为 0/3（Qwen 自动启用 Grounder 后 2–3/3，Gemini 1/3）。Doubao 还因工具参数损坏拖低多步稳定性。因此澄清、任务拆分和成功校验应由 harness 负责，不能交给模型。OpenAI 待测。
+  <strong>结论：</strong>当前旗舰 Realtime 模型适合执行明确的短多步语音指令，还不能独立规划歧义或长链路任务。基线中两个入围模型的歧义指令都是 0/9；启用 harness 澄清 gate 后 Qwen 提升到 8/9、Gemini 提升到 7/9（严格关键词；语义复核 9/9），clear 任务无回归（0/39 误拦），而完整套件中的 scroll-to-Launch 仍为 0/3（Qwen 自动启用 Grounder 后 2–3/3，Gemini 1/3）。因此澄清、任务拆分和成功校验应由 harness 负责，不能交给模型。OpenAI 待测。
 </p>
 
 <p align="center">
@@ -585,7 +613,7 @@ npm run build
 | 状态 | 跨平台（Windows、Linux、macOS）；提供发行版与源码构建 | macOS 可用 | 30 分钟 macOS 专用应用；需从源码构建 | v0.6.2/v0.6.3 下载 |
 | 平台 | 跨平台：Windows、Linux、macOS 为平等目标；平台中立核心在三端 CI 测试；逐 OS 原生桌面 bridge 与打包 | 发布时为 macOS | macOS 14+；Rust Windows/Linux 客户端基础 | macOS、Windows、Linux |
 | 技术栈 | Electron UI 壳 + Go sidecar（JSON-RPC/NDJSON） | OpenAI 桌面应用 | Python 大脑 + SwiftUI 应用 | Electron + JavaScript |
-| 模型 | 实时 Qwen-Omni-Realtime 与 Gemini Live；无 whisper 或文本规划流水线 | 仅云端 GPT-6.1 Terra | 任意模型（含本地）；通过 Codex CLI 使用 ChatGPT 套餐 | 默认 Gemini Live，支持 ChatGPT/Codex 登录、本地 Ollama |
+| 模型 | 语音/执行使用实时 Qwen3.8-Omni-Flash-Realtime 与 Gemini 4 Live；回合制 planner 候选评估中；不宣称“任意模型” | 仅云端 GPT-6.1 Terra | 任意模型（含本地）；通过 Codex CLI 使用 ChatGPT 套餐 | 默认 Gemini Live，支持 ChatGPT/Codex 登录、本地 Ollama |
 | 捕获 | 仅活动窗口；自身 UI 被排除 | 桌面视频 + 音频流 | 全屏；Private 模式绑定单个应用 | 屏幕捕获 |
 | 安全 | dry-run/review/auto、限制、循环保护、Confirm Pill、Esc×2、本地审计 + replay | 停止控制和 Esc×2 | 安全门、模式、不可逆操作确认、Esc×2 | 权限和输入保护 |
 | Orb for coding agents | realtime 模型看屏幕、语音确认带视觉上下文的 grounded Prompt；你的 coding agent 在结构化 headless session 里保持自己的循环。没有 Console、没有 TUI、不用选 harness | 用于屏幕的 computer-use 语音 | 为 Claude Code、Codex、Cursor 提供 MCP server；未发现集成语音循环 | 应用代码中未发现（2026-12-15） |
@@ -596,6 +624,8 @@ npm run build
 ## 常见问题
 
 **需要 API key 吗？** 实时会话需要：当前支持 **Qwen-Omni-Realtime** 或 **Gemini Live**。API key 保存在系统安全存储中，只传给本地 sidecar；没有托管账号。离线开发和测试可使用确定性的 mock provider。
+
+**为什么不支持任意模型？** 电脑操作仍然受模型能力限制。最强 planner 是回合制模型，而 realtime 语音模型更适合快速对话和执行；弱模型在真实桌面任务上会失败。Dive 用外部基准和自己的任务集来筛选 planner 模型。详见[模型策略](#model-policy)。
 
 **能离线用吗？** 实时会话需要网络访问所配置的实时模型提供方。屏幕只捕获活动窗口；运行记录（JSONL + 画面帧）保存在本地，无账号、无遥测。
 

@@ -171,7 +171,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	svc.RegisterLiveAdapter(liveproviders.NewQwenAdapter())
 	svc.RegisterLiveAdapter(liveproviders.NewGeminiAdapter())
-	svc.RegisterLiveAdapter(liveproviders.NewDoubaoAdapter())
 	svc.RegisterLiveAdapter(liveproviders.NewLocalAdapterWithOptions(liveproviders.LocalOptions{
 		DefaultBaseURL:  cfg.LocalBaseURL,
 		DefaultModel:    cfg.LocalModel,
