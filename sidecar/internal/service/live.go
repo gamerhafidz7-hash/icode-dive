@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/icodehq/icode-dive/sidecar/internal/live"
+	"github.com/icodehq/icode-dive/sidecar/internal/model"
 	"github.com/icodehq/icode-dive/sidecar/internal/protocol"
 )
 
@@ -55,7 +56,18 @@ func (s *Service) StartLive(cfg live.Config) (live.StartResult, error) {
 	cfg.Grounder = grounder
 	cfg.DefinitionOptions = definitionOptions
 	if len(cfg.Tools) == 0 && s.registry != nil {
-		cfg.Tools = s.registry.Definitions(definitionOptions)
+		defs := s.registry.Definitions(definitionOptions)
+		if strings.EqualFold(strings.TrimSpace(cfg.Provider), "local") {
+			filtered := make([]model.ToolDefinition, 0, len(defs))
+			for _, def := range defs {
+				if def.Name == "act" {
+					continue
+				}
+				filtered = append(filtered, def)
+			}
+			defs = filtered
+		}
+		cfg.Tools = defs
 	}
 	if strings.TrimSpace(cfg.Instructions) == "" {
 		cfg.Instructions = defaultLiveInstructions + "\nCurrent policy mode: " + s.cfg.Policy + "."

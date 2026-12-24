@@ -39,13 +39,14 @@ const (
 
 // LocalOptions configures defaults for LocalAdapter.
 type LocalOptions struct {
-	DefaultBaseURL string
-	DefaultModel   string
-	EnableThinking bool
-	HTTPClient     *http.Client
-	VADThreshold   float64
-	VADSilence     time.Duration
-	VADMinSpeech   time.Duration
+	DefaultBaseURL  string
+	DefaultModel    string
+	EnableThinking  bool
+	ReasoningEffort string
+	HTTPClient      *http.Client
+	VADThreshold    float64
+	VADSilence      time.Duration
+	VADMinSpeech    time.Duration
 }
 
 // LocalAdapter implements live.Adapter for an OpenAI-compatible local or
@@ -74,6 +75,9 @@ func NewLocalAdapterWithOptions(opts LocalOptions) *LocalAdapter {
 	}
 	if opts.VADMinSpeech <= 0 {
 		opts.VADMinSpeech = localDefaultVADMinMs * time.Millisecond
+	}
+	if opts.EnableThinking && strings.TrimSpace(opts.ReasoningEffort) == "" {
+		opts.ReasoningEffort = "low"
 	}
 	return &LocalAdapter{opts: opts}
 }
@@ -136,7 +140,8 @@ func (a *LocalAdapter) Open(ctx context.Context, cfg live.Config, sink live.Sink
 		cfg:            cfg,
 		baseURL:        baseURL,
 		modelID:        modelID,
-		enableThinking: a.opts.EnableThinking,
+		enableThinking:  a.opts.EnableThinking,
+		reasoningEffort: strings.TrimSpace(a.opts.ReasoningEffort),
 		client:         client,
 		sink:           sink,
 		ctx:            sessCtx,
@@ -159,7 +164,8 @@ type localSession struct {
 	cfg            live.Config
 	baseURL        string
 	modelID        string
-	enableThinking bool
+	enableThinking  bool
+	reasoningEffort string
 	client         *http.Client
 	sink           live.Sink
 
@@ -226,6 +232,7 @@ type localChatRequest struct {
 	Messages           []localMessage  `json:"messages"`
 	Tools              []openAITool    `json:"tools,omitempty"`
 	Stream             bool            `json:"stream"`
+	ReasoningEffort    string          `json:"reasoning_effort,omitempty"`
 	ChatTemplateKwargs map[string]bool `json:"chat_template_kwargs,omitempty"`
 }
 
@@ -556,6 +563,9 @@ func (s *localSession) runTurn(gen uint64) {
 			"enable_thinking": s.enableThinking,
 		},
 	}
+	if s.enableThinking && s.reasoningEffort != "" {
+		reqBody.ReasoningEffort = s.reasoningEffort
+	}
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
 		s.emitError(gen, live.ErrorProtocol, "marshal local request: "+err.Error(), false)
@@ -650,6 +660,14 @@ func (s *localSession) runTurn(gen uint64) {
 				InputTokens:  parsed.Usage.PromptTokens,
 				OutputTokens: parsed.Usage.CompletionTokens,
 			},
+		})
+	}
+	if thought := strings.TrimSpace(choice.ReasoningContent); thought != "" {
+		s.sink.Emit(live.Event{
+			Type:  live.EventOutputText,
+			Role:  "assistant",
+			Text:  "[THINK] " + thought,
+			Final: true,
 		})
 	}
 	if text != "" {
