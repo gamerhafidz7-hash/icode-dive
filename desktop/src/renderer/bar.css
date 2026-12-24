@@ -1102,3 +1102,42 @@ body {
     transition-duration: 0.001ms !important;
   }
 }
+
+.orb-text-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+}
+
+.orb-text-input {
+  flex: 1;
+  min-width: 170px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.9);
+  color: #f1f5f9;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.orb-text-input:focus {
+  border-color: rgba(56, 189, 248, 0.72);
+}
+
+.orb-text-send {
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: none;
+  background: #0ea5e9;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.orb-text-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

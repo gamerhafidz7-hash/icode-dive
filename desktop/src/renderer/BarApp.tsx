@@ -180,6 +180,8 @@ export default function BarApp() {
   const [harnessBusy, setHarnessBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [quickText, setQuickText] = useState('');
+  const [sendingText, setSendingText] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
 
@@ -881,6 +883,48 @@ export default function BarApp() {
     >
       {menuOpen ? (
         <div ref={menuRef} className="orb-menu" role="menu" aria-label={t('bar.menu.aria')}>
+          <form
+            className="orb-text-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const msg = quickText.trim();
+              if (!msg || sendingText) return;
+              setSendingText(true);
+              setLocalError(null);
+              void (async () => {
+                try {
+                  if (!liveActive) {
+                    const started = await ensureSession();
+                    if (!started) return;
+                  }
+                  await liveRef.current?.sendText(msg);
+                  setQuickText('');
+                  setMenuOpen(false);
+                } finally {
+                  setSendingText(false);
+                }
+              })();
+            }}
+          >
+            <input
+              type="text"
+              className="orb-text-input"
+              value={quickText}
+              onChange={(event) => setQuickText(event.target.value)}
+              placeholder="Ketik perintah..."
+              disabled={sendingText}
+              autoFocus
+              aria-label="Ketik perintah untuk iCode Dive"
+            />
+            <button
+              type="submit"
+              className="orb-text-send"
+              disabled={!quickText.trim() || sendingText}
+            >
+              {sendingText ? '...' : 'Kirim'}
+            </button>
+          </form>
+          <div className="orb-menu-sep" role="separator" />
           <button
             type="button"
             className="orb-menu-item"
