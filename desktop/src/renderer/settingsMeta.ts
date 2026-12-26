@@ -47,6 +47,7 @@ export const GROUP_FIELDS: Record<SettingsGroupId, (keyof AppSettings)[]> = {
   model: [
     'liveProvider',
     'liveModel',
+    'geminiKeySlot',
     'liveRegion',
     'liveWorkspaceId',
     'liveInputDeviceId',

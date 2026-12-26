@@ -69,3 +69,11 @@ func TestEncodeToolResultJSONIsCompact(t *testing.T) {
 		t.Fatalf("no-change result should omit elements: %s", encoded)
 	}
 }
+
+func TestObserveAlwaysIncludesControlIDs(t *testing.T) {
+	changed := false
+	raw := encodeCallResultJSON("observe", tools.ToolResult{OK: true, Changed: &changed, Elements: []tools.ElementInfo{{ID: "field7", Name: "Name"}}})
+	if !strings.Contains(raw, "field7") {
+		t.Fatal(raw)
+	}
+}

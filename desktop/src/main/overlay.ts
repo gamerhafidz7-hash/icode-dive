@@ -1,4 +1,5 @@
 import { BrowserWindow, screen } from 'electron';
+import { addActivity } from '../shared/activity';
 import { IPC } from '../shared/ipc';
 import { localeArgValue, translate, type Locale } from '../shared/i18n';
 import { displayIdsForSegment } from '../shared/geometry';
@@ -84,7 +85,7 @@ interface ActionRecord {
 
 const DEFAULT_ACTION_TTL_MS = 15_000;
 const ACTION_RESULT_HOLD_MS = 3200;
-const DEBUG_HUD_MAX_ENTRIES = 8;
+
 const DEBUG_HUD_TTL_MS = 45_000;
 
 export interface OverlayManagerOptions {
@@ -449,7 +450,7 @@ export class OverlayManager {
     if (this.disposed) {
       return;
     }
-    this.debugEntries = [...this.debugEntries, entry].slice(-DEBUG_HUD_MAX_ENTRIES);
+    this.debugEntries = addActivity(this.debugEntries, entry);
     if (this.debugClearTimer) {
       clearTimeout(this.debugClearTimer);
     }
@@ -480,6 +481,7 @@ export class OverlayManager {
     this.debugEntries = [];
     for (const state of this.displays.values()) {
       if (!state.window.isDestroyed() && state.loaded) {
+        state.window.setIgnoreMouseEvents(true, {forward:true});
         state.window.webContents.send(IPC.OVERLAY_DEBUG, []);
       }
       this.scheduleHideIfEmpty(state);
@@ -575,7 +577,12 @@ export class OverlayManager {
         // Content protection is best-effort across platforms.
       }
     }
-    window.setIgnoreMouseEvents(true);
+    window.setIgnoreMouseEvents(true, {forward:true});
+    window.webContents.ipc.on(IPC.HUD_MOUSE, (_event, enabled: boolean) => {
+      if (window.isDestroyed()) return;
+      const active = enabled === true && this.debugEntries.length > 0;
+      window.setIgnoreMouseEvents(!active, {forward: !active});
+    });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', (event) => event.preventDefault());
 

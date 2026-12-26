@@ -113,7 +113,7 @@ func TestGeminiHandshakeAudioFrameAndEvents(t *testing.T) {
 	defer cancel()
 	session, err := NewGeminiAdapter().Open(ctx, live.Config{
 		Provider:     "gemini",
-		Model:        "gemini-4-live",
+		Model:        "", // Use the default model.
 		BaseURL:      wsURL,
 		APIKey:       "test-key",
 		Instructions: "Be brief.",
@@ -132,10 +132,14 @@ func TestGeminiHandshakeAudioFrameAndEvents(t *testing.T) {
 	}
 	setup := <-clientMsgs
 	setupCfg, _ := setup["setup"].(map[string]any)
-	if setupCfg["model"] != "models/gemini-4-live" {
+	if setupCfg["model"] != "models/gemini-live-1" {
 		t.Fatalf("unexpected setup: %#v", setup)
 	}
 	gen, _ := setupCfg["generationConfig"].(map[string]any)
+	thinking, _ := gen["thinkingConfig"].(map[string]any)
+	if thinking["thinkingLevel"] != "MINIMAL" || gen["mediaResolution"] != "MEDIA_RESOLUTION_HIGH" {
+		t.Fatalf("unexpected Live 1 configuration: %#v", gen)
+	}
 	modalities, _ := gen["responseModalities"].([]any)
 	if len(modalities) != 1 || modalities[0] != "AUDIO" {
 		t.Fatalf("unexpected responseModalities: %#v", modalities)

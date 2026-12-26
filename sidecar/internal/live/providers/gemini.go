@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	geminiDefaultModel     = "gemini-4-live"
+	geminiDefaultModel     = "gemini-live-1"
 	geminiEndpointBase     = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 	geminiHandshakeTimeout = 15 * time.Second
 	geminiWriteTimeout     = 5 * time.Second
@@ -43,7 +43,8 @@ func (a *GeminiAdapter) Info() live.ProviderInfo {
 		Name:   "Gemini Live",
 		Region: "global",
 		Models: []live.ModelInfo{
-			{ID: geminiDefaultModel, Label: "Gemini 4 Live", Default: true},
+			{ID: geminiDefaultModel, Label: "Gemini Live 1", Default: true},
+			{ID: "gemini-4-live", Label: "Gemini 4 Live"},
 		},
 		Capabilities: live.Capabilities{
 			Transports:        []string{"websocket"},
@@ -236,6 +237,11 @@ func (s *geminiSession) handshake() error {
 		},
 		"inputAudioTranscription":  map[string]any{},
 		"outputAudioTranscription": map[string]any{},
+	}
+	if s.model == geminiDefaultModel {
+		gen := setup["generationConfig"].(map[string]any)
+		gen["thinkingConfig"] = map[string]any{"thinkingLevel": "MINIMAL"}
+		gen["mediaResolution"] = "MEDIA_RESOLUTION_HIGH"
 	}
 	if strings.TrimSpace(s.cfg.Instructions) != "" {
 		setup["systemInstruction"] = map[string]any{

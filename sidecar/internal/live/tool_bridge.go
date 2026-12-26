@@ -28,7 +28,7 @@ const (
 	toolQueueSize              = 64
 	loopGuardNoChangeLimit     = 2
 	loopGuardHistoryLimit      = 8
-	sceneDriftThreshold        = 0.01
+	sceneDriftThreshold        = 0.08
 	malformedCallLimit         = 3
 )
 
@@ -97,6 +97,7 @@ type ToolBridge struct {
 	noChangeBySig     map[string]int
 	noChangeOrder     []string
 	malformedCalls    int
+	dexterLastWindow  string
 	dexterLastValid   bool
 	dexterLastX       int
 	dexterLastY       int
@@ -597,7 +598,7 @@ func (b *ToolBridge) publishToolResult(sendCtx context.Context, call model.ToolC
 	if b.contextBudget != nil && b.contextBudget.Soft() && len(result.Elements) > 12 {
 		result.Elements = result.Elements[:12]
 	}
-	resultJSON := encodeToolResultJSON(result)
+	resultJSON := encodeCallResultJSON(call.Name, result)
 	if b.contextBudget != nil {
 		b.contextBudget.AddText(resultJSON)
 	}
@@ -678,12 +679,12 @@ func (b *ToolBridge) runCall(ctx context.Context, call model.ToolCall, scene *de
 	if call.Name == "act" {
 		return b.runAct(ctx, call, scene, generation)
 	}
-	if b.env.DefinitionOptions.VisualViaDexter && (call.Name == "click" || call.Name == "scroll" || call.Name == "drag") {
+	if b.env.DefinitionOptions.VisualViaDexter && (call.Name == "click" || call.Name == "drag") {
 		if usesRawVisualTarget(call.Input) {
 			if call.Name == "click" && b.dexterFallbackOK {
 				b.dexterFallbackOK = false
 			} else {
-				return rejectedResult("use dexter_act for visual actions (click/scroll/drag only accept target.element_id when Dexter visual mode is active; direct click fallback unlocks automatically after dexter_act fails or repeats the same coordinates)")
+				return rejectedResult("use dexter_act for visual actions (click/drag only accept target.element_id when Dexter visual mode is active; direct click fallback unlocks automatically after dexter_act fails or repeats the same coordinates)")
 			}
 		}
 	}
@@ -745,9 +746,17 @@ func (b *ToolBridge) runCall(ctx context.Context, call model.ToolCall, scene *de
 		if err != nil {
 			return failedResult("observe active window: " + err.Error())
 		}
-		if !b.disableStale && scene != nil && !sceneFresh(*scene, fresh) {
-			b.refreshModelFrame(ctx)
-			return rejectedResult("stale observation: the screen changed since you last observed it; call observe again before acting")
+		if !b.disableStale && scene != nil {
+			isFresh := sceneFresh(*scene, fresh)
+			if call.Name == "dexter_act" {
+				// Dexter captures its own fresh screenshots on every micro-step;
+				// only reject if the active window or geometry changed.
+				isFresh = sameWindowGeometry(*scene, fresh)
+			}
+			if !isFresh {
+				b.refreshModelFrame(ctx)
+				return rejectedResult("stale observation: the screen changed since you last observed it; call observe again before acting")
+			}
 		}
 		preflight = &fresh
 	}
@@ -1017,10 +1026,14 @@ func (b *ToolBridge) refreshModelFrame(ctx context.Context) {
 // sceneFresh reports whether current still matches the snapshot the model was
 // given. Window geometry changes are always stale; screen edits use a small
 // thumbnail threshold to ignore capture noise.
+func sameWindowGeometry(before, current desktop.ObservationSnapshot) bool {
+	return before.Window.ID == current.Window.ID &&
+		before.Window.Rect == current.Window.Rect &&
+		before.Window.DPIScale == current.Window.DPIScale
+}
+
 func sceneFresh(before, current desktop.ObservationSnapshot) bool {
-	if before.Window.ID != current.Window.ID ||
-		before.Window.Rect != current.Window.Rect ||
-		before.Window.DPIScale != current.Window.DPIScale {
+	if !sameWindowGeometry(before, current) {
 		return false
 	}
 	// Observe/frame-scheduler snapshots store the downscaled frame dimensions,
@@ -1096,7 +1109,9 @@ func compactElementsForModel(elements []tools.ElementInfo) []map[string]any {
 	return out
 }
 
-func encodeToolResultJSON(result tools.ToolResult) string {
+func encodeToolResultJSON(result tools.ToolResult) string { return encodeCallResultJSON("", result) }
+
+func encodeCallResultJSON(name string, result tools.ToolResult) string {
 	payload := map[string]any{
 		"status": result.Status,
 		"ok":     result.OK,
@@ -1110,7 +1125,7 @@ func encodeToolResultJSON(result tools.ToolResult) string {
 			"title": result.Window.Title,
 		}
 	}
-	if len(result.Elements) > 0 && (result.Changed == nil || *result.Changed) {
+	if len(result.Elements) > 0 && (name == "observe" || result.Changed == nil || *result.Changed) {
 		payload["elements"] = compactElementsForModel(result.Elements)
 	}
 	if len(result.Windows) > 0 {
@@ -1123,7 +1138,11 @@ func encodeToolResultJSON(result tools.ToolResult) string {
 		payload["observation_id"] = result.ObservationID
 	}
 	if result.Verdict != nil && result.Verdict.Kind != "" {
-		payload["verdict"] = map[string]any{"kind": string(result.Verdict.Kind)}
+		verdict := map[string]any{"kind": string(result.Verdict.Kind)}
+		if result.Verdict.Kind == verify.VerdictUncertain {
+			verdict["reason"] = result.Verdict.Reason
+		}
+		payload["verdict"] = verdict
 	}
 	if result.Question != "" {
 		payload["question"] = result.Question
@@ -1289,13 +1308,22 @@ func (b *ToolBridge) recordDexterOutcome(call model.ToolCall, result *tools.Tool
 	if !okX || !okY {
 		return
 	}
-	if b.dexterLastValid && absInt(cx-b.dexterLastX) <= 15 && absInt(cy-b.dexterLastY) <= 15 {
+	windowID := ""
+	if result.Window != nil {
+		windowID = result.Window.ID
+	}
+	if b.dexterLastValid && b.dexterLastWindow == windowID && absInt(cx-b.dexterLastX) <= 15 && absInt(cy-b.dexterLastY) <= 15 {
 		b.dexterRepeatCount++
+		if v := result.Verdict; v != nil && v.Kind == verify.VerdictConfirmed && v.Source == "os" {
+			result.Status = tools.StatusUnverified
+			result.Verdict = &verify.Verdict{Kind: verify.VerdictUncertain, Source: v.Source, ElapsedMs: v.ElapsedMs, Reason: "Repeated coordinates: a screen change alone cannot confirm the intended effect."}
+		}
 		b.dexterFallbackOK = true
 		note := fmt.Sprintf(" [REPEAT_COORDS: Dexter clicked almost the same point (%d, %d) again; describe unique visual traits or use direct click(target.point) fallback.]", cx, cy)
 		result.Text = strings.TrimSpace(result.Text) + note
 		return
 	}
+	b.dexterLastWindow = windowID
 	b.dexterLastValid = true
 	b.dexterLastX = cx
 	b.dexterLastY = cy

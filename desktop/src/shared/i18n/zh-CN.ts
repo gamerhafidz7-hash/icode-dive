@@ -397,6 +397,8 @@ export const zhCN: Record<MessageKey, string> = {
   'settings.mockNoCreds':
     'Mock Live 无需凭据。准备好连接真实模型时，请选择 Qwen 或 Gemini。',
   'settings.field.apiKey': 'API key',
+  'settings.field.geminiSlot': 'Gemini API Key',
+  'settings.field.geminiSlotHint': '1 = original shared key. 2-5 = Gemini only.',
   'settings.field.apiKeyHint': '加密保存在此设备上，仅在会话期间发送给所选提供商。',
   'settings.secret.willRemove': '保存后将移除已保存的密钥。',
   'settings.secret.newKey': '新密钥 — 点击“保存更改”即可存储。',

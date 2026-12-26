@@ -20,12 +20,12 @@ import (
 )
 
 type fakeDexterBridge struct {
-	mu          sync.Mutex
-	win         desktop.WindowInfo
-	img         image.Image
-	actions     []desktop.Action
-	takeoverAt  int
-	executeErr  error
+	mu         sync.Mutex
+	win        desktop.WindowInfo
+	img        image.Image
+	actions    []desktop.Action
+	takeoverAt int
+	executeErr error
 }
 
 func (b *fakeDexterBridge) ActiveWindow(context.Context) (desktop.WindowInfo, error) {
@@ -161,4 +161,75 @@ func TestDexterActDoneImpossibleAndTakeover(t *testing.T) {
 			t.Fatalf("expected cancelled on ErrUserTakeover, got ok=%v status=%s err=%s", res.OK, res.Status, res.Error)
 		}
 	})
+}
+
+func TestDexterIncompleteGestures(t *testing.T) {
+	win := desktop.WindowInfo{ID: "w", Rect: desktop.Rect{Width: 240, Height: 160}, DPIScale: 1}
+	img := image.NewRGBA(image.Rect(0, 0, 240, 160))
+	for _, tc := range []struct {
+		name, instruction, status string
+		press                     float64
+	}{
+		{"exhausted", "Move to button", "none", 0},
+		{"motion only", "Click Start", "complete", 0},
+		{"no scroll", "Scroll down", "done", 0},
+		{"still held", "Click Start", "done", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := startMockDexterServer(t, tc.status, [][]float64{{0.5, 0.5, tc.press, 0, 0}})
+			defer srv.Close()
+			bridge := &fakeDexterBridge{win: win, img: img}
+			tool := DexterActTool{WSURL: "ws" + strings.TrimPrefix(srv.URL, "http"), MaxRounds: 1}
+			raw, _ := json.Marshal(map[string]string{"instruction": tc.instruction})
+			r := tool.Execute(context.Background(), model.ToolCall{Name: "dexter_act", Input: raw}, newTestDexterEnv(bridge, win, img))
+			if r.OK || r.Status != StatusFailed || r.Data["clicked"] != false || !strings.Contains(r.Error, "incomplete") {
+				t.Fatalf("unexpected outcome: %+v", r)
+			}
+			if tc.press == 1 && bridge.actions[len(bridge.actions)-1].Type != "mouse_up" {
+				t.Fatal("missing cleanup release")
+			}
+		})
+	}
+}
+
+func TestTrimDexterIdleTail(t *testing.T) {
+	idle := dexterActionRow{x: 0.5, y: 0.3}
+	down := idle
+	down.left = 1
+	scroll := idle
+	scroll.scroll = -1
+	for _, tc := range []struct {
+		name string
+		rows []dexterActionRow
+		want int
+	}{
+		{"empty", nil, 0},
+		{"move", []dexterActionRow{idle, idle, idle, idle}, 1},
+		{"click", []dexterActionRow{down, idle, idle, idle}, 2},
+		{"double", []dexterActionRow{down, idle, down, idle}, 4},
+		{"held", []dexterActionRow{down, down}, 2},
+		{"wheel", []dexterActionRow{scroll, scroll}, 2},
+		{"different positions", []dexterActionRow{idle, {x: 0.4, y: 0.3}}, 2},
+	} {
+		if got := len(trimDexterIdleTail(tc.rows)); got != tc.want {
+			t.Errorf("%s: got %d rows, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestScrollNeverPressesMouse(t *testing.T) {
+	win := desktop.WindowInfo{ID: "w", Rect: desktop.Rect{Width: 320, Height: 180}, DPIScale: 1}
+	img := image.NewRGBA(image.Rect(0, 0, 320, 180))
+	for _, button := range []int{2, 3} {
+		row := []float64{0.5, 0.5, 0, 0, 0}
+		row[button] = 1
+		srv := startMockDexterServer(t, "complete", [][]float64{row})
+		defer srv.Close()
+		b := &fakeDexterBridge{win: win, img: img}
+		tool := DexterActTool{WSURL: "ws" + strings.TrimPrefix(srv.URL, "http")}
+		result := tool.Execute(context.Background(), model.ToolCall{Name: "dexter_act", Input: json.RawMessage(`{"instruction":"Scroll down page"}`)}, newTestDexterEnv(b, win, img))
+		if result.OK || len(b.actions) != 0 || !strings.Contains(result.Error, "native scroll") {
+			t.Fatalf("unexpected actions %v: %s", b.actions, result.Error)
+		}
+	}
 }

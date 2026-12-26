@@ -67,6 +67,7 @@ const overlayApi: OverlayApi = {
       actionFeedbackListeners.delete(listener);
     };
   },
+  setHudMouse: (enabled: boolean) => ipcRenderer.send(IPC.HUD_MOUSE, enabled),
   onDebug: (listener: (entries: OverlayDebugEntry[]) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, entries: OverlayDebugEntry[]) =>
       listener(entries);

@@ -56,6 +56,7 @@ function policyLabel(policy: string | undefined, t: Translate): string {
 const LIVE_SETTING_FIELDS: (keyof AppSettings)[] = [
   'liveProvider',
   'liveModel',
+  'geminiKeySlot',
   'liveRegion',
   'liveWorkspaceId',
   'liveInputDeviceId',
@@ -300,6 +301,8 @@ export default function SettingsView({
     (provider) => provider.id === currentForm.liveProvider,
   );
   const liveModels = selectedLiveProvider?.models ?? [];
+  const slot = currentForm.liveProvider === 'gemini' ? currentForm.geminiKeySlot : 1;
+  const selectedKeySaved = snapshot.geminiSlotsConfigured?.[slot - 1] ?? snapshot.liveApiKeyConfigured;
   const isQwenLive = currentForm.liveProvider === 'qwen';
   const isLocalLive = currentForm.liveProvider === 'local';
   const isMockLive = currentForm.liveProvider === 'mock';
@@ -309,7 +312,7 @@ export default function SettingsView({
   const liveKeyReady =
     isMockLive ||
     isLocalLive ||
-    (snapshot.liveApiKeyConfigured && !clearLiveKey) ||
+    (selectedKeySaved && !clearLiveKey) ||
     (liveKeyInput.trim() !== '' && !clearLiveKey);
   const liveWorkspaceReady = !isQwenLive || currentForm.liveWorkspaceId.trim() !== '';
   const liveFormDirty =
@@ -345,7 +348,14 @@ export default function SettingsView({
     setFolderError(null);
   }
 
+  function resetKeyDraft() {
+    setLiveKeyInput('');
+    setShowLiveKey(false);
+    setClearLiveKey(false);
+  }
+
   function selectLiveProvider(providerId: string) {
+    resetKeyDraft();
     const provider = liveProviders.find((item) => item.id === providerId);
     const defaultModel =
       provider?.models.find((model) => model.default)?.id ?? provider?.models[0]?.id ?? '';
@@ -634,12 +644,34 @@ export default function SettingsView({
                         label={t('settings.field.apiKey')}
                         hint={t('settings.field.apiKeyHint')}
                       >
+                        {currentForm.liveProvider === 'gemini' && (
+                          <label>
+                            {t('settings.field.geminiSlot')}
+                            <select
+                              data-setting="geminiKeySlot"
+                              value={slot}
+                              disabled={saving || running || liveSecretDirty}
+                              onChange={(event) => {
+                                resetKeyDraft();
+                                update('geminiKeySlot', Number(event.target.value));
+                              }}
+                            >
+                              {[1, 2, 3, 4, 5].map((id) => (
+                                <option key={id} value={id}>
+                                  {id} - {snapshot.geminiSlotsConfigured?.[id - 1]
+                                    ? t('settings.secret.saved') : t('settings.secret.notConfigured')}
+                                </option>
+                              ))}
+                            </select>
+                            <span className="settings-field-hint">{t('settings.field.geminiSlotHint')}</span>
+                          </label>
+                        )}
                         <div
                           className="settings-secret-status"
                           data-live-api-key-status={
                             clearLiveKey
                               ? 'clearing'
-                              : snapshot.liveApiKeyConfigured
+                              : selectedKeySaved
                                 ? 'configured'
                                 : 'missing'
                           }
@@ -648,7 +680,7 @@ export default function SettingsView({
                             ? t('settings.secret.willRemove')
                             : liveKeyInput.trim()
                               ? t('settings.secret.newKey')
-                              : snapshot.liveApiKeyConfigured
+                              : selectedKeySaved
                                 ? t('settings.secret.saved')
                                 : t('settings.secret.notConfigured')}
                         </div>
@@ -660,7 +692,7 @@ export default function SettingsView({
                             autoComplete="off"
                             spellCheck={false}
                             placeholder={
-                              snapshot.liveApiKeyConfigured
+                              selectedKeySaved
                                 ? t('settings.secret.placeholderSaved')
                                 : t('onboarding.field.apiKeyPlaceholder')
                             }
@@ -677,7 +709,7 @@ export default function SettingsView({
                           >
                             {showLiveKey ? t('common.hide') : t('common.show')}
                           </button>
-                          {snapshot.liveApiKeyConfigured && !clearLiveKey && (
+                          {selectedKeySaved && !clearLiveKey && (
                             <button
                               type="button"
                               className="small-button"

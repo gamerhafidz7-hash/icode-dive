@@ -34,6 +34,7 @@ export const IPC = {
   OVERLAY_ACTION_RESULT: 'dive:overlay-action-result',
   OVERLAY_ACTION_CLEAR: 'dive:overlay-action-clear',
   OVERLAY_ACTION_FEEDBACK: 'dive:overlay-action-feedback',
+  HUD_MOUSE: 'dive:hud-mouse',
   OVERLAY_DEBUG: 'dive:overlay-debug',
   PILL_SHOW: 'dive:pill-show',
   PILL_HIDE: 'dive:pill-hide',

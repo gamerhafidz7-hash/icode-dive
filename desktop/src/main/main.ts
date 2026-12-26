@@ -2,6 +2,7 @@ import { app, globalShortcut, screen, session } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadDevEnv } from './env';
+import { activity } from '../shared/activity';
 import { OverlayManager } from './overlay';
 import { ConfirmPillManager } from './confirmPill';
 import { SettingsService } from './settingsService';
@@ -281,113 +282,9 @@ async function runSmokeTest(): Promise<void> {
 
 let liveDebugSeq = 0;
 
-function formatCompactJson(value: unknown, maxLen = 140): string {
-  if (value === undefined || value === null) {
-    return '';
-  }
-  let text = '';
-  try {
-    text = typeof value === 'string' ? value : JSON.stringify(value);
-  } catch {
-    text = String(value);
-  }
-  text = text.replace(/\s+/g, ' ').trim();
-  return text.length > maxLen ? `${text.slice(0, maxLen)}…` : text;
-}
-
 function pushLiveDebugEntry(overlayManager: OverlayManager, event: LiveEvent): void {
-  const now = Date.now();
-  const id = () => `dbg-${now}-${++liveDebugSeq}`;
-  const t = event.type;
-
-  if (t === 'input_transcript' || t === 'input_text') {
-    const text = (event.text ?? event.delta ?? '').trim();
-    if (!text) return;
-    if (t === 'input_transcript' && event.final === false) return;
-    overlayManager.pushDebug({
-      id: id(),
-      kind: 'user',
-      title: 'USER',
-      detail: text,
-      createdAt: now,
-    });
-    return;
-  }
-
-  if (t === 'output_text') {
-    const text = (event.text ?? event.delta ?? '').trim();
-    if (!text || event.final === false) return;
-    if (text.startsWith('[THINK]')) {
-      overlayManager.pushDebug({
-        id: id(),
-        kind: 'think',
-        title: 'Planner Thought',
-        detail: text.replace(/^\[THINK\]\s*/, '').trim(),
-        status: 'THINK',
-        createdAt: now,
-      });
-      return;
-    }
-    overlayManager.pushDebug({
-      id: id(),
-      kind: 'reply',
-      title: 'Reply',
-      detail: text,
-      status: 'REPLY',
-      createdAt: now,
-    });
-    return;
-  }
-
-  if (t === 'tool_call') {
-    const toolName = event.name ?? 'tool';
-    overlayManager.pushDebug({
-      id: id(),
-      kind: 'tool',
-      title: toolName,
-      detail: formatCompactJson(event.arguments, 180),
-      status: 'TOOL',
-      createdAt: now,
-    });
-    return;
-  }
-
-  if (t === 'tool_result') {
-    const data = event.data ?? {};
-    const clickX = data.click_norm_x ?? data.cursor_norm_x;
-    const clickY = data.click_norm_y ?? data.cursor_norm_y;
-    const coords =
-      typeof clickX === 'number' && typeof clickY === 'number'
-        ? `(${Math.round(clickX)}, ${Math.round(clickY)})`
-        : undefined;
-    const verdict = event.verdict?.kind ?? event.status ?? (event.ok === false ? 'failed' : 'ok');
-    const detailParts: string[] = [];
-    if (event.error) detailParts.push(event.error);
-    else if (event.output) detailParts.push(event.output.replace(/\s+/g, ' ').trim());
-    if (event.verdict?.reason) detailParts.push(event.verdict.reason);
-    const detail = detailParts.join(' — ');
-    overlayManager.pushDebug({
-      id: id(),
-      kind: event.ok === false || verdict === 'failed' || verdict === 'error' ? 'error' : 'result',
-      title: event.name ?? 'result',
-      detail: detail.length > 180 ? `${detail.slice(0, 180)}…` : detail,
-      status: verdict.toUpperCase(),
-      coords,
-      createdAt: now,
-    });
-    return;
-  }
-
-  if (t === 'error' && event.error) {
-    overlayManager.pushDebug({
-      id: id(),
-      kind: 'error',
-      title: 'ERROR',
-      detail: event.error,
-      status: 'ERR',
-      createdAt: now,
-    });
-  }
+  const entry = activity(event, ++liveDebugSeq);
+  if (entry) overlayManager.pushDebug(entry);
 }
 
 if (!app.requestSingleInstanceLock()) {

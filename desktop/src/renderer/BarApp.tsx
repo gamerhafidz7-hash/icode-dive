@@ -1,3 +1,4 @@
+import { actionLabel } from '../shared/activity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   KeyboardEvent as ReactKeyboardEvent,
@@ -524,11 +525,7 @@ export default function BarApp() {
       return;
     }
     if (event.type === 'tool_call') {
-      setLiveToolStatus(
-        translate('bar.tool.running', {
-          name: event.name || translate('bar.tool.fallback'),
-        }),
-      );
+      setLiveToolStatus(actionLabel(event.name, event.arguments));
       return;
     }
     if (event.type === 'tool_result') {
@@ -539,11 +536,7 @@ export default function BarApp() {
         const takeover = (event.error ?? '').toLowerCase().includes('user took over');
         setLiveToolStatus(takeover ? translate('bar.tool.takeover') : null);
       } else {
-        setLiveToolStatus(
-          translate(event.ok ? 'bar.tool.done' : 'bar.tool.failed', {
-            name: event.name || translate('bar.tool.fallbackTitle'),
-          }),
-        );
+        setLiveToolStatus(!event.ok ? 'Tindakan gagal' : event.status === 'unverified' ? 'Hasil belum pasti' : null);
       }
       return;
     }
@@ -824,7 +817,7 @@ export default function BarApp() {
     captionText = localError;
   }
 
-  const menuToggleLabel = liveActive ? t('bar.menu.stop') : t('bar.menu.start');
+  const menuToggleLabel = liveActive ? 'Berhenti mendengarkan' : 'Mulai mendengarkan';
   const harnessBoundLabel =
     harnessStatus?.workspaceName && harnessStatus.harnessLabel
       ? `${harnessStatus.workspaceName} · ${harnessStatus.harnessLabel}`
@@ -906,16 +899,27 @@ export default function BarApp() {
               })();
             }}
           >
-            <input
-              type="text"
+            <label className="compose-label" htmlFor="dive-instruction">Instruksi teks</label>
+            <textarea
+              id="dive-instruction"
+              rows={3}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') return;
+                event.stopPropagation();
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
               className="orb-text-input"
               value={quickText}
               onChange={(event) => setQuickText(event.target.value)}
-              placeholder="Ketik perintah..."
+              placeholder="Apa yang perlu dikerjakan?"
               disabled={sendingText}
               autoFocus
               aria-label="Ketik perintah untuk iCode Dive"
             />
+            <span className="compose-hint">Shift + Enter untuk baris baru</span>
             <button
               type="submit"
               className="orb-text-send"
@@ -945,7 +949,7 @@ export default function BarApp() {
             onClick={() => openConsole('history')}
           >
             <MenuHistoryIcon />
-            <span>{t('bar.button.history')}</span>
+            <span>Riwayat</span>
           </button>
           <button
             type="button"
@@ -954,7 +958,7 @@ export default function BarApp() {
             onClick={() => openConsole('settings')}
           >
             <MenuSettingsIcon />
-            <span>{t('bar.button.settings')}</span>
+            <span>Pengaturan</span>
           </button>
           <div className="orb-menu-sep" role="separator" />
           <button
@@ -967,7 +971,7 @@ export default function BarApp() {
             }}
           >
             <MenuQuitIcon />
-            <span>{t('bar.menu.quit')}</span>
+            <span>Keluar</span>
           </button>
         </div>
       ) : harnessChoice && !offline ? (

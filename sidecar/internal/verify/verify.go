@@ -98,6 +98,11 @@ func (o *OS) Assess(ctx context.Context, check Check) Verdict {
 			return finish(VerdictConfirmed, fmt.Sprintf("%s — visible screen change %.2f%%", effect, ratio*100), confidence)
 		}
 		if check.TargetROI != nil {
+			if check.ToolName == "click" {
+				if changed, _, ok := rawRegionDiff(before, after, nil); ok && changed {
+					return finish(VerdictUncertain, "The screen changed outside the clicked control. Inspect the new view before retrying.", 0)
+				}
+			}
 			return finish(VerdictContradicted, fmt.Sprintf("%s — no visible change inside target region", effect), 0.8)
 		}
 		return finish(VerdictContradicted, fmt.Sprintf("%s — no visible screen change detected", effect), 0.8)

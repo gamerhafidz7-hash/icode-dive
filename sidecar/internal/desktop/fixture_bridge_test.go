@@ -90,3 +90,33 @@ func TestFixtureBridgeClicksAndScroll(t *testing.T) {
 		t.Fatalf("fixture events = %+v", got)
 	}
 }
+
+func TestFixtureDexterTransitions(t *testing.T) {
+	b := &FixtureBridge{}
+	ctx := context.Background()
+	if _, err := b.Execute(ctx, Action{Type: "unsupported"}); err == nil {
+		t.Fatal("accepted unknown action")
+	}
+	if !b.mu.TryLock() {
+		t.Fatal("unsupported action left fixture locked")
+	}
+	b.mu.Unlock()
+	send := func(kind string, x int) {
+		t.Helper()
+		if _, err := b.Execute(ctx, Action{Type: kind, Button: "left", NormX: x, NormY: 60}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("move", 930)
+	send("mouse_up", 930)
+	send("mouse_down", 930)
+	send("mouse_up", 790)
+	if b.state != "" {
+		t.Fatalf("unmatched release opened %s", b.state)
+	}
+	send("mouse_down", 930)
+	send("mouse_up", 930)
+	if b.state != "issues" {
+		t.Fatalf("expected issues, got %q", b.state)
+	}
+}

@@ -17,6 +17,7 @@ export interface AppSettings {
   version: 1;
   liveProvider: string;
   liveModel: string;
+  geminiKeySlot: number;
   liveRegion: string;
   liveWorkspaceId: string;
   liveInputDeviceId: string;
@@ -49,6 +50,7 @@ export interface SettingsSaveProgress {
 export interface SettingsSnapshot {
   settings: AppSettings;
   liveApiKeyConfigured: boolean;
+  geminiSlotsConfigured?: boolean[];
   dataDir?: string;
 }
 
@@ -61,6 +63,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   version: 1,
   liveProvider: '',
   liveModel: '',
+  geminiKeySlot: 1,
   liveRegion: 'cn-beijing',
   liveWorkspaceId: '',
   liveInputDeviceId: '',
@@ -147,6 +150,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   return {
     version: 1,
     liveProvider: asString(input.liveProvider, DEFAULT_SETTINGS.liveProvider).trim().toLowerCase(),
+    geminiKeySlot: Math.min(5, asPositiveInt(input.geminiKeySlot, 1)),
     liveModel: asString(input.liveModel, DEFAULT_SETTINGS.liveModel).trim(),
     liveRegion:
       asString(input.liveRegion, DEFAULT_SETTINGS.liveRegion).trim() || DEFAULT_SETTINGS.liveRegion,

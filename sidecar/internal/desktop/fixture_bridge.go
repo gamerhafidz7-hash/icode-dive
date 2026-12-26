@@ -24,6 +24,8 @@ type FixtureBridge struct {
 	images     map[string]image.Image
 	state      string // "", "typed", "saved", "issues", "docs", "launch"
 	scrolled   bool
+	pressed    string
+	cursor     *Action
 	focused    string
 	nameValue  string
 	version    int
@@ -127,8 +129,10 @@ func (b *FixtureBridge) syncState() {
 	b.mu.Lock()
 	if payload.Generation != b.generation {
 		b.generation = payload.Generation
+		b.cursor = nil
 		b.state = ""
 		b.scrolled = false
+		b.pressed = ""
 		b.focused = ""
 		b.nameValue = ""
 		b.version++
@@ -233,12 +237,31 @@ func (b *FixtureBridge) Execute(ctx context.Context, action Action) (ActionResul
 	var events []fixtureEvent
 	b.mu.Lock()
 	switch action.Type {
-	case "click":
+	case "move":
+		b.cursor = &action
+	case "mouse_down":
+		b.pressed = ""
+		if action.Button == "left" {
+			x := NormalizeToWindowPixel(action.NormX, window.Rect.Width)
+			y := NormalizeToWindowPixel(action.NormY, window.Rect.Height)
+			for _, t := range fixtureTargets(b.state, b.scrolled) {
+				if inBox(x, y, t.box) {
+					b.pressed = t.id
+					break
+				}
+			}
+		}
+	case "mouse_up", "click":
+		pressed := b.pressed
+		b.pressed = ""
+		if action.Type == "mouse_up" && (action.Button != "left" || pressed == "") {
+			break
+		}
 		x := NormalizeToWindowPixel(action.NormX, window.Rect.Width)
 		y := NormalizeToWindowPixel(action.NormY, window.Rect.Height)
 		hit := false
 		for _, target := range fixtureTargets(b.state, b.scrolled) {
-			if !inBox(x, y, target.box) {
+			if (action.Type == "mouse_up" && pressed != target.id) || !inBox(x, y, target.box) {
 				continue
 			}
 			hit = true
@@ -280,6 +303,7 @@ func (b *FixtureBridge) Execute(ctx context.Context, action Action) (ActionResul
 	case "drag", "press", "open_url", "open_app":
 		// Accepted no-ops on the fixture bridge.
 	default:
+		b.mu.Unlock()
 		return ActionResult{}, fmt.Errorf("desktop: fixture bridge does not support action %q", action.Type)
 	}
 	b.mu.Unlock()
@@ -363,4 +387,15 @@ func (b *FixtureBridge) ListWindows(ctx context.Context) ([]WindowInfo, error) {
 		return nil, err
 	}
 	return []WindowInfo{fixtureWindow()}, nil
+}
+
+// CursorPosition supplies the previous move to the next Dexter inference.
+func (b *FixtureBridge) CursorPosition(ctx context.Context) (int, int, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ctx.Err() != nil || b.cursor == nil {
+		return 0, 0, false
+	}
+	r := fixtureWindow().Rect
+	return r.X + NormalizeToWindowPixel(b.cursor.NormX, r.Width), r.Y + NormalizeToWindowPixel(b.cursor.NormY, r.Height), true
 }

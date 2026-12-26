@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"image"
 	"strings"
 	"testing"
 
@@ -122,5 +123,19 @@ func TestOSVerifierROIConfirmedAndContradicted(t *testing.T) {
 	})
 	if verdict.Kind != VerdictContradicted || !strings.Contains(verdict.Reason, "inside target region") {
 		t.Fatalf("expected ROI contradicted, got %+v", verdict)
+	}
+}
+
+func TestClickChangesPageOutsideButton(t *testing.T) {
+	before, after := snap("app", 0), snap("app", 0)
+	before.Image = image.NewRGBA(image.Rect(0, 0, 320, 180))
+	img := image.NewRGBA(image.Rect(0, 0, 320, 180))
+	for i := len(img.Pix) / 2; i < len(img.Pix); i++ {
+		img.Pix[i] = 255
+	}
+	after.Image = img
+	v := NewOS().Assess(context.Background(), Check{ToolName: "click", Before: before, After: after, TargetROI: &desktop.Rect{X: 10, Y: 10, Width: 60, Height: 20}})
+	if v.Kind != VerdictUncertain || !strings.Contains(v.Reason, "outside") {
+		t.Fatal(v)
 	}
 }

@@ -348,3 +348,27 @@ func TestCollectSecretsRedactsModelKeys(t *testing.T) {
 		t.Fatalf("secrets not redacted: %s", text)
 	}
 }
+
+func TestCompletedCloseRequiresSuccessfulDoneAndTaskEffects(t *testing.T) {
+	yes, no := true, false
+	done := live.Event{Type: live.EventToolResult, Name: "done", OK: &yes}
+	closed := live.Event{Type: live.EventClosed, Reason: "completed"}
+	if !normalTaskClose(closed, successfulDone(done), 0) {
+		t.Fatal("normal done rejected")
+	}
+	if normalTaskClose(closed, true, 1) || normalTaskClose(closed, false, 0) {
+		t.Fatal("premature close accepted")
+	}
+	done.OK = &no
+	if successfulDone(done) {
+		t.Fatal("failed done accepted")
+	}
+	closed.Reason = "failed"
+	if normalTaskClose(closed, true, 0) {
+		t.Fatal("failed close accepted")
+	}
+	task := Task{Verify: VerifySpec{Type: VerifyFixtureEvents, FixtureEvents: []string{"click:save", "click:issues"}}}
+	if ok, _ := verifyTask(task, TaskResult{}, []string{"click:save"}); ok {
+		t.Fatal("missing event passed")
+	}
+}

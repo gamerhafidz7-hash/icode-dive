@@ -36,12 +36,16 @@ export type SettingsProgressReporter = (progress: SettingsSaveProgress) => void;
 export class SettingsService {
   private readonly settingsFile: string;
   private readonly secretStore: SecretStore;
+  private readonly geminiSlots: SecretStore[];
   private settings: AppSettings;
   private currentLocale: Locale;
 
   constructor(private readonly options: SettingsServiceOptions) {
     this.settingsFile = path.join(options.userDataDir, 'settings.json');
     this.secretStore = new SecretStore(path.join(options.userDataDir, 'secrets.json'));
+    this.geminiSlots = [this.secretStore, ...[2, 3, 4, 5].map(slot =>
+      new SecretStore(path.join(options.userDataDir, 'gemini-' + slot + '.secrets.json')),
+    )];
     this.settings = loadSettingsFile(this.settingsFile);
     this.currentLocale = resolveLocale(this.settings.language, options.systemLocale());
   }
@@ -58,8 +62,14 @@ export class SettingsService {
     return this.options.dataDir;
   }
 
+  private storeFor(settings: AppSettings): SecretStore {
+    return settings.liveProvider === 'gemini'
+      ? this.geminiSlots[settings.geminiKeySlot - 1]
+      : this.secretStore;
+  }
+
   liveApiKey(): string | null {
-    return this.secretStore.getLiveApiKey();
+    return this.storeFor(this.settings).getLiveApiKey();
   }
 
   contentProtectionEnabled(): boolean {
@@ -71,7 +81,8 @@ export class SettingsService {
 
   snapshot(): SettingsSnapshot {
     return {
-      ...buildSettingsSnapshot(this.settings, this.secretStore.hasLiveApiKey()),
+      ...buildSettingsSnapshot(this.settings, this.storeFor(this.settings).hasLiveApiKey()),
+      geminiSlotsConfigured: this.geminiSlots.map(store => store.hasLiveApiKey()),
       dataDir: this.options.dataDir,
     };
   }
@@ -108,9 +119,9 @@ export class SettingsService {
     report?.({ stage: 'saving' });
     try {
       if (liveKeyUpdate === null) {
-        this.secretStore.clearLiveApiKey();
+        this.storeFor(next).clearLiveApiKey();
       } else if (typeof liveKeyUpdate === 'string') {
-        this.secretStore.setLiveApiKey(liveKeyUpdate);
+        this.storeFor(next).setLiveApiKey(liveKeyUpdate);
       }
       saveSettingsFile(this.settingsFile, next);
       this.settings = next;

@@ -1,3 +1,4 @@
+import ActivityPanel from './ActivityPanel';
 import { useEffect, useRef, useState } from 'react';
 import type {
   OverlayAction,
@@ -256,26 +257,7 @@ export default function OverlayApp() {
             motion={effectiveMotion === 'subtle' ? 'subtle' : 'full'}
           />
         ))}
-      {debugEntries.length > 0 && (
-        <aside className="debug-hud" aria-hidden="true">
-          <div className="debug-hud-header">
-            <span>Planner Debug Trace</span>
-            <span>{debugEntries.length}</span>
-          </div>
-          <div className="debug-hud-list">
-            {debugEntries.map((entry) => (
-              <div key={entry.id} className={`debug-hud-item kind-${entry.kind}`}>
-                <div className="debug-hud-row">
-                  <span className="debug-hud-tag">{entry.status || entry.kind}</span>
-                  <span className="debug-hud-title">{entry.title}</span>
-                  {entry.coords && <span className="debug-hud-coords">{entry.coords}</span>}
-                </div>
-                {entry.detail && <div className="debug-hud-detail">{entry.detail}</div>}
-              </div>
-            ))}
-          </div>
-        </aside>
-      )}
+      {debugEntries.length > 0 && <ActivityPanel entries={debugEntries} />}
     </div>
   );
 }

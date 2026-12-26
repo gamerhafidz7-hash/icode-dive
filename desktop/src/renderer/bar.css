@@ -1141,3 +1141,11 @@ body {
   opacity: 0.45;
   cursor: default;
 }
+
+.orb-menu { width: 352px; padding: 10px; border-radius: 18px; }
+.orb-text-form { display:grid; grid-template-columns:1fr auto; gap:9px; padding:6px 6px 8px; }
+.compose-label { grid-column:1/-1; color:#eff6ff; font-size:14px; font-weight:600; }
+.orb-text-input { grid-column:1/-1; width:100%; min-width:0; resize:none; font:14px/1.45 "Segoe UI",sans-serif; padding:10px 12px; background:#0b1220; border-radius:11px; user-select:text; }
+.orb-text-input:focus { border-color:#73c9fd; box-shadow:0 0 0 2px #38bdf81c; }
+.compose-hint { font-size:11px; color:#a7b9d1; }
+.orb-text-send { background:#85d8fe; color:#032740; padding:8px 17px; }

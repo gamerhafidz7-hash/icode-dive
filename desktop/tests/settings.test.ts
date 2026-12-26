@@ -157,3 +157,13 @@ test('desktop sidecar args enable the built-in mock provider for demo mode', () 
   assert.ok(args.includes('--enable-mock-provider'));
   assert.ok(args.includes('--bridge'));
 });
+
+test('Gemini slots use the legacy key by default and stay in range', () => {
+  assert.equal(normalizeSettings({}).geminiKeySlot, 1);
+  assert.equal(normalizeSettings({ geminiKeySlot: -1 }).geminiKeySlot, 1);
+  assert.equal(normalizeSettings({ geminiKeySlot: 9 }).geminiKeySlot, 5);
+  const form = normalizeSettings({ liveProvider: 'gemini', liveModel: 'gemini-live-1', geminiKeySlot: 4 });
+  assert.equal(form.geminiKeySlot, 4);
+  assert.equal(form.liveModel, 'gemini-live-1');
+  assert.equal(validateSettings(form), null);
+});

@@ -50,7 +50,7 @@ type dexterActInput struct {
 func (DexterActTool) Name() string { return "dexter_act" }
 
 func (DexterActTool) Description() string {
-	return "Execute a visual mouse action (click, double-click, right-click, drag, hold, or scroll) using Dexter-1 VLA. Provide a short English instruction (2-8 words, one mouse action)."
+	return "Execute a visual mouse action (click, double-click, right-click, drag or hold) using Dexter-1 VLA. For scrolling, use the native scroll tool. Provide a short English instruction (2-8 words, one mouse action)."
 }
 
 func (DexterActTool) Idempotent() bool { return false }
@@ -193,6 +193,12 @@ func (t DexterActTool) Execute(ctx context.Context, call model.ToolCall, env Too
 	leftHeld := false
 	rightHeld := false
 	clicked := false
+	scrolled := false
+	verb := strings.ToLower(instruction)
+	wantsScroll := strings.HasPrefix(verb, "scroll") || strings.HasPrefix(verb, "wheel")
+	wantsClick := strings.HasPrefix(verb, "click") || strings.HasPrefix(verb, "right click") ||
+		strings.HasPrefix(verb, "double click") || strings.HasPrefix(verb, "left click") ||
+		strings.HasPrefix(verb, "right-click") || strings.HasPrefix(verb, "double-click") || strings.HasPrefix(verb, "left-click")
 	clickNormX, clickNormY := 0, 0
 	curNormX, curNormY := 500, 500
 	defer func() {
@@ -341,6 +347,16 @@ func (t DexterActTool) Execute(ctx context.Context, call model.ToolCall, env Too
 		if len(rows) > maxMicroSteps {
 			rows = rows[:maxMicroSteps]
 		}
+		if wantsClick && !isContinuousDexterInstruction(instruction) {
+			rows = trimDexterIdleTail(rows)
+		}
+		if wantsScroll {
+			for _, row := range rows {
+				if row.left >= 0.5 || row.right >= 0.5 {
+					return ToolResult{Status: StatusFailed, Error: "Dexter proposed a mouse press during scroll. No press dispatched. Use native scroll with target.point."}
+				}
+			}
+		}
 		roundReleasedClick := false
 		roundScrolled := false
 		for _, row := range rows {
@@ -373,13 +389,18 @@ func (t DexterActTool) Execute(ctx context.Context, call model.ToolCall, env Too
 					break
 				}
 				leftHeld = true
-				clicked = true
-				clickNormX, clickNormY = nx, ny
 			} else if !wantLeft && leftHeld {
-				_, _ = env.Desktop.Execute(runCtx, desktop.Action{
+				if _, err := env.Desktop.Execute(runCtx, desktop.Action{
 					Type: "mouse_up", WindowID: activeWindow.ID, NormX: nx, NormY: ny, Button: "left",
-				})
+				}); err != nil {
+					if errors.Is(err, desktop.ErrUserTakeover) {
+						return ToolResult{OK: false, Status: StatusCancelled, Error: "user took over input during dexter_act; stopped immediately"}
+					}
+					lastErr = err
+					break
+				}
 				leftHeld = false
+				clicked = true
 				roundReleasedClick = true
 				clickNormX, clickNormY = nx, ny
 			}
@@ -396,13 +417,18 @@ func (t DexterActTool) Execute(ctx context.Context, call model.ToolCall, env Too
 					break
 				}
 				rightHeld = true
-				clicked = true
-				clickNormX, clickNormY = nx, ny
 			} else if !wantRight && rightHeld {
-				_, _ = env.Desktop.Execute(runCtx, desktop.Action{
+				if _, err := env.Desktop.Execute(runCtx, desktop.Action{
 					Type: "mouse_up", WindowID: activeWindow.ID, NormX: nx, NormY: ny, Button: "right",
-				})
+				}); err != nil {
+					if errors.Is(err, desktop.ErrUserTakeover) {
+						return ToolResult{OK: false, Status: StatusCancelled, Error: "user took over input during dexter_act; stopped immediately"}
+					}
+					lastErr = err
+					break
+				}
 				rightHeld = false
+				clicked = true
 				roundReleasedClick = true
 				clickNormX, clickNormY = nx, ny
 			}
@@ -416,9 +442,16 @@ func (t DexterActTool) Execute(ctx context.Context, call model.ToolCall, env Too
 				if amt < 1 {
 					amt = 1
 				}
-				_, _ = env.Desktop.Execute(runCtx, desktop.Action{
+				if _, err := env.Desktop.Execute(runCtx, desktop.Action{
 					Type: "scroll", WindowID: activeWindow.ID, NormX: nx, NormY: ny, Direction: dir, Amount: amt,
-				})
+				}); err != nil {
+					if errors.Is(err, desktop.ErrUserTakeover) {
+						return ToolResult{OK: false, Status: StatusCancelled, Error: "user took over input during dexter_act; stopped immediately"}
+					}
+					lastErr = err
+					break
+				}
+				scrolled = true
 				roundScrolled = true
 			}
 
@@ -492,10 +525,18 @@ func (t DexterActTool) Execute(ctx context.Context, call model.ToolCall, env Too
 		res.Error = fmt.Sprintf("dexter_act could not complete %q (status=impossible)", instruction)
 		return res
 	}
-	if lastErr != nil && statusOut != "done" {
+	if lastErr != nil {
 		res.OK = false
 		res.Status = StatusFailed
 		res.Error = lastErr.Error()
+		return res
+	}
+	// A completed inference or a moving cursor alone does not establish a click.
+	if statusOut != "done" || leftHeld || rightHeld ||
+		(wantsClick && !clicked) ||
+		(wantsScroll && !scrolled) {
+		res.Status = StatusFailed
+		res.Error = fmt.Sprintf("dexter_act incomplete after %d rounds (status=%s, clicked=%t, scrolled=%t); observe before deciding whether to retry", frameID, statusOut, clicked, scrolled)
 		return res
 	}
 	res.OK = true
@@ -514,6 +555,19 @@ type dexterActionRow struct {
 	left   float64
 	right  float64
 	scroll float64
+}
+
+// Dexter ONNX pads each gesture to four frames. Trim only identical, idle
+// trailing positions. Preserve button transitions, double clicks and scrolling.
+func trimDexterIdleTail(rows []dexterActionRow) []dexterActionRow {
+	for len(rows) > 1 {
+		last := rows[len(rows)-1]
+		if last.left != 0 || last.right != 0 || last.scroll != 0 || last != rows[len(rows)-2] {
+			break
+		}
+		rows = rows[:len(rows)-1]
+	}
+	return rows
 }
 
 func parseDexterRows(raw any) []dexterActionRow {

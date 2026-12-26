@@ -542,6 +542,7 @@ func runTask(
 	var (
 		outputText        strings.Builder
 		pendingTools      int
+		terminalOK        bool
 		toolNames         []string
 		firstTextAt       time.Time
 		firstAudioAt      time.Time
@@ -646,6 +647,7 @@ func runTask(
 					done = true
 				}
 			case live.EventToolResult:
+				terminalOK = successfulDone(ev)
 				if pendingTools > 0 {
 					pendingTools--
 				}
@@ -686,7 +688,7 @@ func runTask(
 				result.Reason = ev.Message
 				done = true
 			case live.EventClosed:
-				if result.ErrorCode == "" && pendingTools == 0 {
+				if result.ErrorCode == "" && !normalTaskClose(ev, terminalOK, pendingTools) {
 					result.ErrorCode = "closed"
 					result.ErrorMessage = "session closed before turn end"
 					result.Reason = ev.Reason
@@ -1265,4 +1267,13 @@ func median(values []float64) float64 {
 		return math.Round((sorted[mid-1]+sorted[mid])/2*100) / 100
 	}
 	return math.Round(sorted[mid]*100) / 100
+}
+
+// A successful done tool closes the live session without another model turn.
+// The evaluator must still check the actual task effects after this close.
+func successfulDone(ev live.Event) bool {
+	return ev.Type == live.EventToolResult && ev.Name == "done" && ev.OK != nil && *ev.OK
+}
+func normalTaskClose(ev live.Event, terminalOK bool, pending int) bool {
+	return ev.Type == live.EventClosed && ev.Reason == "completed" && terminalOK && pending == 0
 }

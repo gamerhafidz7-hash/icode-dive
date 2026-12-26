@@ -412,6 +412,8 @@ export const en = {
   'settings.mockNoCreds':
     'No credentials are needed for Mock Live. Select Qwen or Gemini when you are ready to connect a real model.',
   'settings.field.apiKey': 'API key',
+  'settings.field.geminiSlot': 'Active Gemini key',
+  'settings.field.geminiSlotHint': 'Save before switching. Slot 1 uses the original shared key. Slots 2-5 are Gemini only.',
   'settings.field.apiKeyHint':
     'Encrypted and stored on this device. Only sent to the selected provider during a session.',
   'settings.secret.willRemove': 'Saved key will be removed when you save.',

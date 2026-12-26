@@ -529,3 +529,40 @@ func TestNormalizeToolInputExtractsEmbeddedObject(t *testing.T) {
 		t.Fatalf("array-unwrapped input = %s (%v)", gotArray, err)
 	}
 }
+
+func TestDexterRepeatedClickOnMovingScreen(t *testing.T) {
+	b := &ToolBridge{}
+	for _, tc := range []struct {
+		id   string
+		x, y int
+		want verify.VerdictKind
+	}{
+		{"video", 609, 897, verify.VerdictConfirmed},
+		{"video", 620, 898, verify.VerdictUncertain},
+		{"different", 620, 898, verify.VerdictConfirmed},
+	} {
+		r := tools.ToolResult{OK: true, Status: tools.StatusVerified, Window: &desktop.WindowInfo{ID: tc.id}, Data: map[string]any{"clicked": true, "click_norm_x": tc.x, "click_norm_y": tc.y}, Verdict: &verify.Verdict{Kind: verify.VerdictConfirmed, Source: "os"}}
+		b.recordDexterOutcome(model.ToolCall{Name: "dexter_act"}, &r)
+		if r.Verdict.Kind != tc.want || tc.want == verify.VerdictUncertain && r.Status != tools.StatusUnverified {
+			t.Fatalf("wrong verification: %+v", r)
+		}
+	}
+}
+
+func TestDexterNativeScrollGrid(t *testing.T) {
+	for _, x := range []int{110, 500, 890} {
+		for _, y := range []int{100, 500, 900} {
+			host := desktop.NewMockBridge()
+			b, _, state := newBridgeTestWithBridge(t, policy.ModeAuto, &fakeApprover{allow: true}, tools.ScrollTool{}, &fakeLiveSession{}, host)
+			b.env.DefinitionOptions.VisualViaDexter = true
+			c := context.Background()
+			w, _ := host.ActiveWindow(c)
+			state.RecordObservation(&w, &desktop.Frame{WindowID: w.ID, Width: 320, Height: 180}, nil, nil)
+			raw, _ := json.Marshal(map[string]any{"direction": "down", "amount": 3, "target": map[string]any{"point": map[string]int{"x": x, "y": y}}})
+			r := b.runCall(c, model.ToolCall{Name: "scroll", Input: raw}, nil, b.generation.Load())
+			if !r.OK {
+				t.Fatalf("point %d,%d failed: %s", x, y, r.Error)
+			}
+		}
+	}
+}

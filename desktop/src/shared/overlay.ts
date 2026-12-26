@@ -103,6 +103,7 @@ export interface OverlayApi {
   onActionResult(listener: (result: OverlayActionResult) => void): () => void;
   onActionClear(listener: (clear: OverlayActionClear) => void): () => void;
   onActionFeedbackChange(listener: (mode: ActionFeedbackMode) => void): () => void;
+  setHudMouse(enabled: boolean): void;
   onDebug(listener: (entries: OverlayDebugEntry[]) => void): () => void;
   onLocaleChange(listener: (locale: Locale) => void): () => void;
 }
